@@ -1,0 +1,8 @@
+{
+  "name": "Scanner Translator",
+  "description": "Precision PDF layout translator and smart document scanner powered by Gemini.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

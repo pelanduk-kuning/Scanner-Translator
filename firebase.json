@@ -1,0 +1,12 @@
+{
+  "firestore": {
+    "database": "ai-studio-android-remixpdf-259ab41c-3fb0-41df-bb80-d77d027d7b6d",
+    "rules": "firestore.rules"
+  },
+  "emulators": {
+    "firestore": {
+      "host": "127.0.0.1",
+      "port": 8085
+    }
+  }
+}

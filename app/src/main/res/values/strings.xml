@@ -1,0 +1,27 @@
+<resources>
+    <string name="app_name">Scanner Translator</string>
+    <string name="studio_subtitle">Studio Terjemahan Dokumen Presisi</string>
+    <string name="upload_section_title">Unggah / Scan PDF</string>
+    <string name="scan_document">Scan Dokumen</string>
+    <string name="sample_pdf">Contoh PDF</string>
+    <string name="pick_pdf_title">Pilih file PDF dari perangkat</string>
+    <string name="pick_pdf_subtitle">Mendukung dokumen digital maupun hasil scan hingga 225 MB</string>
+    <string name="scan_camera_photo">Scan Kamera / Foto</string>
+    <string name="remove_replace">Hapus / Ganti</string>
+    <string name="language_section_title">Pengaturan Bahasa &amp; Kata Benda</string>
+    <string name="source_language">Bahasa Sumber</string>
+    <string name="target_language">Bahasa Target</string>
+    <string name="glossary_label">Kata Benda / Istilah Khusus (Opsional)</string>
+    <string name="glossary_hint">Contoh: PT Nusantara Tech, Jakarta, Quantum Core, ISO-9001</string>
+    <string name="auto_detect_ai_badge">Auto-Deteksi AI Aktif</string>
+    <string name="layout_rules_title">Presisi Tata Letak &amp; Tipografi</string>
+    <string name="translate_now">Terjemahkan Dokumen Sekarang</string>
+    <string name="download_translated_pdf">Unduh Hasil Terjemahan (.PDF)</string>
+    <string name="share_translated_pdf">Bagikan PDF</string>
+    <string name="cancel_process">Batalkan Proses</string>
+    <string name="google_sign_in_cta">Daftar / Masuk dengan Google Mail</string>
+    <string name="complete_registration_title">Lengkapi Registrasi Akun</string>
+    <string name="verified_gmail_label">Google Mail Terverifikasi</string>
+    <string name="open_account_profile">Buka profil akun Google</string>
+    <string name="sign_out_google">Keluar dari Akun Google</string>
+</resources>

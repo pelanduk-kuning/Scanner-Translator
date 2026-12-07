@@ -1,0 +1,72 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "User Account",
+      "description": "Registered Scanner Translator user profile linked to their Google Mail account.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID matching the document ID."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified Google Mail address from Google Sign-In."
+        },
+        "fullName": {
+          "type": "string",
+          "description": "User's registered full name."
+        },
+        "organization": {
+          "type": "string",
+          "description": "Optional organization, school, or workplace."
+        },
+        "preferredTargetLanguage": {
+          "type": "string",
+          "description": "Default target language for PDF document translations."
+        },
+        "registrationCompleted": {
+          "type": "boolean",
+          "description": "Whether the user has completed the Google Mail registration form."
+        },
+        "photoUrl": {
+          "type": "string",
+          "description": "Optional Google account profile photo URL."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the account was registered."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the profile was last updated."
+        }
+      },
+      "required": [
+        "userId",
+        "email",
+        "fullName",
+        "preferredTargetLanguage",
+        "registrationCompleted",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "auth": {
+    "providers": [
+      "google.com"
+    ]
+  },
+  "firestore": {
+    "users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserAccount"
+      },
+      "description": "Private per-user registration profile document keyed by Firebase Auth UID."
+    }
+  }
+}

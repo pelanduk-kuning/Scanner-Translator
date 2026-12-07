@@ -1,0 +1,149 @@
+package com.example.viewmodel
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.data.UserAccountRepository
+import com.example.model.UserAccount
+import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+sealed interface AccountUiState {
+    data object Loading : AccountUiState
+    data class NeedsRegistration(
+        val email: String,
+        val suggestedName: String,
+        val photoUrl: String?
+    ) : AccountUiState
+
+    data class Ready(val account: UserAccount) : AccountUiState
+    data class Error(val message: String) : AccountUiState
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class AccountViewModel(
+    private val userId: String,
+    private val authEmail: String,
+    private val authDisplayName: String,
+    private val authPhotoUrl: String?,
+    private val repository: UserAccountRepository
+) : ViewModel() {
+
+    private val retryTrigger = MutableStateFlow(0)
+
+    val accountState: StateFlow<AccountUiState> = retryTrigger
+        .flatMapLatest {
+            repository.observeUserAccount(userId)
+                .map<UserAccount?, AccountUiState> { account ->
+                    if (account == null || !account.registrationCompleted) {
+                        AccountUiState.NeedsRegistration(
+                            email = account?.email?.ifBlank { authEmail } ?: authEmail,
+                            suggestedName = account?.fullName?.ifBlank { authDisplayName }
+                                ?: authDisplayName,
+                            photoUrl = account?.photoUrl ?: authPhotoUrl
+                        )
+                    } else {
+                        AccountUiState.Ready(account)
+                    }
+                }
+                .catch { throwable ->
+                    val firestoreException = (throwable as? FirebaseFirestoreException)
+                        ?: (throwable.cause as? FirebaseFirestoreException)
+                    val friendlyMessage = when (firestoreException?.code) {
+                        FirebaseFirestoreException.Code.PERMISSION_DENIED ->
+                            "Akses data akun ditolak. Silakan masuk ulang dengan akun Google Anda."
+                        FirebaseFirestoreException.Code.UNAVAILABLE ->
+                            "Tidak dapat terhubung ke server. Periksa koneksi internet Anda."
+                        else ->
+                            throwable.localizedMessage ?: "Gagal memuat profil akun."
+                    }
+                    emit(AccountUiState.Error(friendlyMessage))
+                }
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(0),
+            initialValue = AccountUiState.Loading
+        )
+
+    private val _isSaving = MutableStateFlow(false)
+    val isSaving: StateFlow<Boolean> = _isSaving.asStateFlow()
+
+    private val _actionError = MutableStateFlow<String?>(null)
+    val actionError: StateFlow<String?> = _actionError.asStateFlow()
+
+    private val _actionSuccess = MutableStateFlow<String?>(null)
+    val actionSuccess: StateFlow<String?> = _actionSuccess.asStateFlow()
+
+    fun retryLoad() {
+        retryTrigger.value += 1
+    }
+
+    fun clearFeedback() {
+        _actionError.value = null
+        _actionSuccess.value = null
+    }
+
+    fun completeRegistration(
+        fullName: String,
+        organization: String,
+        preferredTargetLanguage: String
+    ) {
+        if (_isSaving.value) return
+        viewModelScope.launch {
+            _isSaving.value = true
+            _actionError.value = null
+            _actionSuccess.value = null
+
+            val result = repository.registerAccount(
+                email = authEmail,
+                fullName = fullName,
+                organization = organization,
+                preferredTargetLanguage = preferredTargetLanguage,
+                photoUrl = authPhotoUrl
+            )
+            _isSaving.value = false
+            result.onSuccess {
+                _actionSuccess.value = "Registrasi akun Google Mail berhasil disimpan!"
+            }.onFailure { error ->
+                _actionError.value = error.localizedMessage ?: "Gagal menyimpan registrasi akun."
+            }
+        }
+    }
+
+    fun updateProfile(
+        fullName: String,
+        organization: String,
+        preferredTargetLanguage: String,
+        onCompleted: () -> Unit = {}
+    ) {
+        if (_isSaving.value) return
+        viewModelScope.launch {
+            _isSaving.value = true
+            _actionError.value = null
+            _actionSuccess.value = null
+
+            val result = repository.updateProfile(
+                fullName = fullName,
+                organization = organization,
+                preferredTargetLanguage = preferredTargetLanguage,
+                photoUrl = authPhotoUrl
+            )
+            _isSaving.value = false
+            result.onSuccess {
+                _actionSuccess.value = "Profil akun berhasil diperbarui."
+                onCompleted()
+            }.onFailure { error ->
+                _actionError.value = error.localizedMessage ?: "Gagal memperbarui profil akun."
+            }
+        }
+    }
+}

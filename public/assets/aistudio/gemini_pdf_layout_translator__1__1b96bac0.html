@@ -1,0 +1,1140 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Gemini PDF Layout Translator — Studio Terjemahan Dokumen Presisi</title>
+  
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  
+  <!-- Google Fonts: Inter & JetBrains Mono -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  
+  <!-- Lucide Icons -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+
+  <!-- PDF.js (Mozilla) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <script>
+    pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+  </script>
+
+  <!-- PDF-Lib for High-Precision PDF Reconstruction & Generation -->
+  <script src="https://unpkg.com/pdf-lib@1.17.1/dist/pdf-lib.min.js"></script>
+
+  <!-- Tesseract.js for OCR on Scanned / Image-Only PDFs -->
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+
+  <script>
+// ... existing code ... -->
+        <!-- 1. File Upload Card -->
+        <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <h2 class="text-sm font-semibold text-slate-900 flex items-center gap-2">
+              <span class="w-5 h-5 rounded-full bg-indigo-100 text-indigo-700 text-xs flex items-center justify-center font-bold">1</span>
+              Unggah / Scan PDF
+            </h2>
+            <div class="flex items-center gap-2">
+              <button id="btn-open-scanner" type="button" class="text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 px-2.5 py-1 rounded-lg shadow-sm flex items-center gap-1 transition">
+                <i data-lucide="scan" class="w-3.5 h-3.5"></i>
+                <span>Scan Dokumen</span>
+              </button>
+              <button id="btn-load-sample" type="button" class="text-xs font-medium text-indigo-600 hover:text-indigo-700 hover:underline flex items-center gap-1 transition">
+                <i data-lucide="sparkles" class="w-3.5 h-3.5"></i>
+                <span>Contoh PDF</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Drag & Drop Zone -->
+          <div id="drop-zone" class="relative border-2 border-dashed border-slate-300 hover:border-indigo-500 rounded-xl p-6 text-center cursor-pointer transition-all bg-slate-50/60 hover:bg-indigo-50/30 group">
+            <input type="file" id="pdf-input" accept="application/pdf" class="hidden" />
+            <div class="w-12 h-12 rounded-full bg-white border border-slate-200 shadow-sm flex items-center justify-center mx-auto mb-3 group-hover:scale-105 transition-transform">
+              <i data-lucide="upload-cloud" class="w-6 h-6 text-indigo-600"></i>
+            </div>
+            <p class="text-sm font-medium text-slate-800">Tarik & lepas file PDF di sini</p>
+            <p class="text-xs text-slate-500 mt-1">atau klik untuk memilih file dari perangkat</p>
+            <div class="mt-3 flex flex-wrap items-center justify-center gap-1.5">
+              <span class="inline-flex items-center gap-1.5 text-[11px] text-slate-500 bg-white px-2.5 py-1 rounded-md border border-slate-200">
+                <i data-lucide="shield-check" class="w-3.5 h-3.5 text-emerald-500"></i>
+                Hingga 225 MB (.pdf)
+              </span>
+              <button id="btn-inline-scanner" type="button" class="inline-flex items-center gap-1.5 text-[11px] font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 px-2.5 py-1 rounded-md border border-indigo-200 transition">
+                <i data-lucide="camera" class="w-3.5 h-3.5"></i>
+                Scan Kamera / Foto
+              </button>
+            </div>
+          </div>
+
+          <!-- Selected File Info Box -->
+          <div id="file-info-card" class="hidden mt-3 p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+            <div class="flex items-start justify-between gap-2">
+              <div class="flex items-center gap-3 min-w-0">
+                <div class="w-9 h-9 rounded-lg bg-rose-100 text-rose-600 flex items-center justify-center shrink-0 font-bold text-xs">
+                  PDF
+                </div>
+                <div class="min-w-0">
+                  <p id="file-name" class="text-xs font-semibold text-slate-900 truncate">dokumen.pdf</p>
+                  <div class="flex items-center gap-2 text-[11px] text-slate-500 mt-0.5">
+                    <span id="file-size">0.00 MB</span>
+                    <span>•</span>
+                    <span id="file-pages">0 Halaman</span>
+                  </div>
+                </div>
+              </div>
+              <button id="btn-remove-file" type="button" title="Hapus / Ganti Dokumen" class="px-2 py-1 text-[11px] font-medium text-rose-600 hover:text-rose-700 rounded-lg bg-rose-50/70 hover:bg-rose-100 flex items-center gap-1 transition shrink-0">
+                <i data-lucide="x-circle" class="w-3.5 h-3.5"></i>
+                <span>Hapus / Ganti</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Upload Progress & Cancel Upload Box -->
+          <div id="upload-progress-card" class="hidden mt-3 p-3.5 rounded-xl bg-indigo-50/80 border border-indigo-200 space-y-2.5">
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2 min-w-0">
+                <i data-lucide="loader-2" class="w-4 h-4 text-indigo-600 animate-spin shrink-0"></i>
+                <span id="upload-status-text" class="text-xs font-semibold text-indigo-900 truncate">Mengunggah & membaca PDF...</span>
+              </div>
+              <span id="upload-percent" class="text-xs font-bold text-indigo-700 shrink-0">0%</span>
+            </div>
+            <div class="w-full h-2 bg-indigo-100 rounded-full overflow-hidden">
+              <div id="upload-progress-bar" class="h-full bg-indigo-600 rounded-full transition-all duration-150" style="width: 0%"></div>
+            </div>
+            <div class="flex items-center justify-between gap-2 pt-0.5">
+              <span id="upload-bytes-info" class="text-[11px] text-indigo-700/80 font-mono">0 MB / 0 MB</span>
+              <button id="btn-cancel-upload" type="button" class="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-semibold text-xs shadow-sm flex items-center gap-1.5 transition">
+                <i data-lucide="ban" class="w-3.5 h-3.5"></i>
+                <span>Batalkan Upload</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 2. Language & Proper Noun Settings -->
+        <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
+          <h2 class="text-sm font-semibold text-slate-900 flex items-center gap-2">
+            <span class="w-5 h-5 rounded-full bg-indigo-100 text-indigo-700 text-xs flex items-center justify-center font-bold">2</span>
+            Pengaturan Bahasa & Kata Benda
+          </h2>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label for="source-lang" class="block text-xs font-medium text-slate-700 mb-1">Bahasa Sumber</label>
+              <select id="source-lang" class="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-800 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20">
+                <option value="Auto-Detect" selected>Deteksi Otomatis</option>
+                <option value="English">Inggris (English)</option>
+                <option value="Indonesian">Indonesia</option>
+                <option value="Japanese">Jepang (日本語)</option>
+                <option value="Korean">Korea (한국어)</option>
+                <option value="Mandarin Chinese">Mandarin (中文)</option>
+                <option value="German">Jerman (Deutsch)</option>
+                <option value="French">Prancis (Français)</option>
+                <option value="Arabic">Arab (العربية)</option>
+                <option value="Spanish">Spanyol (Español)</option>
+              </select>
+            </div>
+
+            <div>
+              <label for="target-lang" class="block text-xs font-medium text-slate-700 mb-1">Bahasa Target</label>
+              <select id="target-lang" class="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-800 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20">
+                <option value="Indonesian" selected>Bahasa Indonesia</option>
+                <option value="English">Inggris (English)</option>
+                <option value="Japanese">Jepang (日本語)</option>
+                <option value="Korean">Korea (한국어)</option>
+                <option value="Mandarin Chinese">Mandarin (中文)</option>
+                <option value="Spanish">Spanyol (Español)</option>
+                <option value="German">Jerman (Deutsch)</option>
+                <option value="French">Prancis (Français)</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- Glossary / Proper Nouns -->
+          <div>
+            <div class="flex items-center justify-between mb-1">
+              <label for="glossary-input" class="block text-xs font-medium text-slate-700">
+                Kata Benda / Istilah Khusus (Opsional)
+              </label>
+              <span class="text-[10px] text-indigo-600 font-medium bg-indigo-50 px-1.5 py-0.5 rounded">Auto-Deteksi AI Aktif</span>
+            </div>
+            <textarea id="glossary-input" rows="2" placeholder="Contoh: PT Nusantara Tech, Jakarta, Quantum Core, ISO-9001, API Gateway (pisahkan dengan koma)" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs text-slate-800 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"></textarea>
+            <p class="text-[11px] text-slate-500 mt-1">
+              Gemini AI otomatis mendeteksi & mempertahankan nama orang, tempat, merek, dan istilah teknis dalam bahasa aslinya.
+            </p>
+          </div>
+        </div>
+
+        <!-- 3. Layout & Typography Preservation Rules -->
+        <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-3">
+          <h2 class="text-sm font-semibold text-slate-900 flex items-center gap-2">
+            <span class="w-5 h-5 rounded-full bg-indigo-100 text-indigo-700 text-xs flex items-center justify-center font-bold">3</span>
+            Presisi Tata Letak & Tipografi
+          </h2>
+
+          <label class="flex items-start gap-3 p-2.5 rounded-xl border border-slate-200 bg-slate-50/70 cursor-pointer hover:bg-slate-50 transition">
+            <input type="checkbox" id="opt-preserve-nouns" checked class="mt-0.5 rounded text-indigo-600 focus:ring-indigo-500" />
+            <div>
+              <span class="block text-xs font-semibold text-slate-800">Pertahankan Bahasa Asli Kata Benda</span>
+              <span class="block text-[11px] text-slate-500">Nama orang, perusahaan, lokasi, produk & istilah khusus tidak diterjemahkan.</span>
+            </div>
+          </label>
+
+          <label class="flex items-start gap-3 p-2.5 rounded-xl border border-slate-200 bg-slate-50/70 cursor-pointer hover:bg-slate-50 transition">
+            <input type="checkbox" id="opt-preserve-layout" checked class="mt-0.5 rounded text-indigo-600 focus:ring-indigo-500" />
+            <div>
+              <span class="block text-xs font-semibold text-slate-800">Kunci Posisi Gambar & Bentuk Tabel</span>
+              <span class="block text-[11px] text-slate-500">Mempertahankan koordinat X/Y, garis sel tabel, dan ilustrasi asli 100%.</span>
+            </div>
+          </label>
+
+          <label class="flex items-start gap-3 p-2.5 rounded-xl border border-slate-200 bg-slate-50/70 cursor-pointer hover:bg-slate-50 transition">
+            <input type="checkbox" id="opt-preserve-typo" checked class="mt-0.5 rounded text-indigo-600 focus:ring-indigo-500" />
+            <div>
+              <span class="block text-xs font-semibold text-slate-800">Samakan Ukuran, Jenis, Tebal & Miring Huruf</span>
+              <span class="block text-[11px] text-slate-500">Deteksi otomatis Serif/Sans/Mono, ukuran pt, <strong>Bold</strong>, dan <em>Italic</em>.</span>
+            </div>
+          </label>
+
+          <!-- Primary Action Button -->
+          <button id="btn-translate" type="button" disabled class="w-full mt-2 py-3 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 disabled:cursor-not-allowed text-white font-semibold text-sm shadow-sm shadow-indigo-200 flex items-center justify-center gap-2 transition-all">
+            <i data-lucide="languages" class="w-4 h-4"></i>
+            <span>Terjemahkan Dokumen Sekarang</span>
+          </button>
+        </div>
+
+        <!-- Real-time Progress & Status Log -->
+        <div id="progress-card" class="hidden bg-white rounded-2xl border border-indigo-200 p-5 shadow-sm space-y-3">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-xs font-semibold text-indigo-900 flex items-center gap-2 min-w-0">
+              <i data-lucide="loader-2" id="progress-spinner" class="w-4 h-4 text-indigo-600 animate-spin shrink-0"></i>
+              <span id="progress-title" class="truncate">Memproses Dokumen...</span>
+            </span>
+            <div class="flex items-center gap-2 shrink-0">
+              <span id="progress-percent" class="text-xs font-bold text-indigo-600">0%</span>
+              <button id="btn-cancel-process" type="button" class="hidden px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-semibold text-[11px] shadow-sm flex items-center gap-1 transition">
+                <i data-lucide="square" class="w-3 h-3"></i>
+                <span>Batalkan Proses</span>
+              </button>
+            </div>
+          </div>
+          <div class="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
+            <div id="progress-bar" class="h-full bg-indigo-600 rounded-full transition-all duration-300" style="width: 0%"></div>
+          </div>
+          <div id="status-log" class="bg-slate-900 text-slate-200 rounded-xl p-3 font-mono text-[11px] max-h-36 overflow-y-auto space-y-1 leading-relaxed">
+            <div class="text-slate-400">&gt; Menunggu perintah terjemahan...</div>
+          </div>
+        </div>
+
+      </div>
+
+      <!-- Right Workspace: Interactive Preview & Download Studio (8 Columns on Desktop) -->
+      <div class="lg:col-span-8 flex flex-col bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden min-h-[680px]">
+        
+        <!-- Studio Toolbar -->
+        <div class="px-4 py-3 border-b border-slate-200 bg-slate-50/80 flex flex-wrap items-center justify-between gap-3">
+          
+          <!-- View Mode Tabs -->
+          <div class="inline-flex rounded-xl bg-slate-200/70 p-1">
+            <button type="button" data-view="split" class="view-tab active px-3 py-1.5 rounded-lg text-xs font-semibold bg-white text-slate-900 shadow-sm transition">
+              Bandingkan (Split)
+            </button>
+            <button type="button" data-view="translated" class="view-tab px-3 py-1.5 rounded-lg text-xs font-medium text-slate-600 hover:text-slate-900 transition">
+              Hasil Terjemahan
+            </button>
+            <button type="button" data-view="original" class="view-tab px-3 py-1.5 rounded-lg text-xs font-medium text-slate-600 hover:text-slate-900 transition">
+              Dokumen Asli
+            </button>
+          </div>
+
+          <!-- Page Navigation & Zoom -->
+          <div class="flex items-center gap-2">
+            <div class="flex items-center bg-white border border-slate-200 rounded-lg px-1.5 py-1 text-xs">
+              <button id="btn-prev-page" type="button" disabled class="p-1 text-slate-500 hover:text-slate-900 disabled:opacity-30">
+                <i data-lucide="chevron-left" class="w-4 h-4"></i>
+              </button>
+              <span class="px-2 font-medium text-slate-700">
+                Hal <span id="current-page-num">0</span> / <span id="total-page-num">0</span>
+              </span>
+              <button id="btn-next-page" type="button" disabled class="p-1 text-slate-500 hover:text-slate-900 disabled:opacity-30">
+                <i data-lucide="chevron-right" class="w-4 h-4"></i>
+              </button>
+            </div>
+
+            <div class="flex items-center bg-white border border-slate-200 rounded-lg px-1.5 py-1 text-xs">
+              <button id="btn-zoom-out" type="button" class="p-1 text-slate-500 hover:text-slate-900" title="Perkecil">
+                <i data-lucide="zoom-out" class="w-3.5 h-3.5"></i>
+              </button>
+              <span id="zoom-level" class="px-1.5 font-medium text-slate-700 min-w-[44px] text-center">100%</span>
+              <button id="btn-zoom-in" type="button" class="p-1 text-slate-500 hover:text-slate-900" title="Perbesar">
+                <i data-lucide="zoom-in" class="w-3.5 h-3.5"></i>
+              </button>
+            </div>
+          </div>
+
+          <!-- Primary Download Button -->
+          <button id="btn-download-pdf" type="button" disabled class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-200 disabled:text-slate-400 disabled:cursor-not-allowed text-white font-semibold text-xs shadow-sm flex items-center gap-1.5 transition">
+            <i data-lucide="download" class="w-4 h-4"></i>
+            <span>Unduh Hasil Terjemahan (.PDF)</span>
+          </button>
+        </div>
+
+        <!-- Preserved Nouns Summary Pill Bar (Shown after translation) -->
+        <div id="nouns-summary-bar" class="hidden px-4 py-2 bg-indigo-50/70 border-b border-indigo-100 flex items-center justify-between gap-2 text-xs">
+          <div class="flex items-center gap-2 overflow-x-auto py-0.5">
+            <span class="font-semibold text-indigo-900 shrink-0 flex items-center gap-1">
+              <i data-lucide="bookmark-check" class="w-3.5 h-3.5 text-indigo-600"></i>
+              Kata Benda Dipertahankan:
+            </span>
+            <div id="preserved-nouns-list" class="flex items-center gap-1.5"></div>
+          </div>
+        </div>
+
+        <!-- Canvas Viewport -->
+        <div id="preview-viewport" class="flex-1 checkerboard-bg overflow-auto p-6 flex items-start justify-center relative">
+          
+          <!-- Empty State -->
+          <div id="empty-preview-state" class="my-auto text-center max-w-md py-12">
+            <div class="w-16 h-16 rounded-2xl bg-white border border-slate-200 shadow-sm flex items-center justify-center mx-auto mb-4 text-indigo-600">
+              <i data-lucide="scan-text" class="w-8 h-8"></i>
+            </div>
+            <h3 class="text-base font-bold text-slate-900">Pratinjau Dokumen Interaktif</h3>
+            <p class="text-xs text-slate-500 mt-1.5 leading-relaxed">
+              Unggah dokumen PDF (hingga <strong>225 MB</strong>) atau klik <strong>"Gunakan Contoh PDF"</strong> di panel kiri untuk melihat analisis tata letak, tabel, gambar, dan tipografi secara langsung.
+            </p>
+            <div class="mt-5 grid grid-cols-3 gap-2 text-left">
+              <div class="bg-white p-2.5 rounded-xl border border-slate-200">
+                <i data-lucide="table" class="w-4 h-4 text-indigo-600 mb-1"></i>
+                <p class="text-[11px] font-semibold text-slate-800">Tabel Utuh</p>
+                <p class="text-[10px] text-slate-500">Garis & sel tidak bergeser</p>
+              </div>
+              <div class="bg-white p-2.5 rounded-xl border border-slate-200">
+                <i data-lucide="image" class="w-4 h-4 text-indigo-600 mb-1"></i>
+                <p class="text-[11px] font-semibold text-slate-800">Gambar Tetap</p>
+                <p class="text-[10px] text-slate-500">Posisi & resolusi terjaga</p>
+              </div>
+              <div class="bg-white p-2.5 rounded-xl border border-slate-200">
+                <i data-lucide="type" class="w-4 h-4 text-indigo-600 mb-1"></i>
+                <p class="text-[11px] font-semibold text-slate-800">Tipografi Asli</p>
+                <p class="text-[10px] text-slate-500">Bold, Italic & ukuran sama</p>
+              </div>
+            </div>
+          </div>
+
+          <!-- Dual / Single Document Canvas Container -->
+          <div id="canvas-grid" class="hidden w-full grid grid-cols-1 md:grid-cols-2 gap-6 items-start justify-items-center">
+            
+            <!-- Original Document Column -->
+            <div id="col-original" class="flex flex-col items-center w-full">
+              <div class="mb-2 px-3 py-1 rounded-full bg-slate-200/80 text-slate-700 text-[11px] font-semibold flex items-center gap-1.5">
+                <span class="w-2 h-2 rounded-full bg-slate-500"></span>
+                Dokumen Asli
+              </div>
+              <div class="bg-white rounded-lg overflow-hidden canvas-shadow border border-slate-200">
+                <canvas id="canvas-original" class="block max-w-full h-auto"></canvas>
+              </div>
+            </div>
+
+            <!-- Translated Document Column -->
+            <div id="col-translated" class="flex flex-col items-center w-full">
+              <div class="mb-2 px-3 py-1 rounded-full bg-indigo-100 text-indigo-800 text-[11px] font-semibold flex items-center gap-1.5">
+                <span class="w-2 h-2 rounded-full bg-indigo-600"></span>
+                Hasil Terjemahan (Presisi Tata Letak)
+              </div>
+              <div class="bg-white rounded-lg overflow-hidden canvas-shadow border border-indigo-200 relative">
+                <canvas id="canvas-translated" class="block max-w-full h-auto"></canvas>
+                <!-- Overlay message before translation -->
+                <div id="translated-placeholder-overlay" class="absolute inset-0 bg-white/85 backdrop-blur-[2px] flex flex-col items-center justify-center p-6 text-center">
+                  <div class="w-10 h-10 rounded-full bg-indigo-50 text-indigo-600 flex items-center justify-center mb-2">
+                    <i data-lucide="wand-2" class="w-5 h-5"></i>
+                  </div>
+                  <p class="text-xs font-semibold text-slate-800">Siap Diterjemahkan</p>
+                  <p class="text-[11px] text-slate-500 mt-1 max-w-[220px]">Klik tombol <strong>"Terjemahkan Dokumen Sekarang"</strong> untuk memproses halaman ini.</p>
+                </div>
+              </div>
+            </div>
+
+          </div>
+        </div>
+      </div>
+
+    </div>
+  </main>
+
+  <!-- ========================================== -->
+  <!-- PDF Scanner Modal (Camera, Gallery & Filter Studio) -->
+  <!-- ========================================== -->
+  <div id="scanner-modal" class="hidden fixed inset-0 z-50 bg-slate-900/75 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4">
+    <div class="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-5xl max-h-[94vh] flex flex-col overflow-hidden">
+      
+      <!-- Modal Header -->
+      <div class="px-4 sm:px-6 py-3.5 border-b border-slate-200 bg-slate-50 flex items-center justify-between gap-3">
+        <div class="flex items-center gap-2.5">
+          <div class="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center shadow-sm">
+            <i data-lucide="scan" class="w-5 h-5"></i>
+          </div>
+          <div>
+            <h3 class="text-sm sm:text-base font-bold text-slate-900">Scanner Dokumen PDF Pintar</h3>
+            <p class="text-[11px] text-slate-500 hidden sm:block">Pindai dokumen lewat kamera atau galeri foto, pertajam teks, lalu kompilasi otomatis ke PDF</p>
+          </div>
+        </div>
+        <div class="flex items-center gap-2">
+          <span id="scanner-page-badge" class="px-2.5 py-1 rounded-full bg-indigo-50 border border-indigo-200 text-indigo-700 text-xs font-semibold">
+            0 Halaman Dipindai
+          </span>
+          <button id="btn-close-scanner" type="button" class="p-2 rounded-xl text-slate-500 hover:text-slate-800 hover:bg-slate-200/70 transition" title="Tutup Scanner">
+            <i data-lucide="x" class="w-5 h-5"></i>
+          </button>
+        </div>
+      </div>
+
+      <!-- Modal Body -->
+      <div class="flex-1 overflow-y-auto p-4 sm:p-5 grid grid-cols-1 lg:grid-cols-12 gap-5 bg-slate-50/50">
+        
+        <!-- Left/Main Area: Live Camera or Selected Scan Preview (7 Cols) -->
+        <div class="lg:col-span-7 flex flex-col gap-3">
+          
+          <!-- Mode Switcher (Kamera Langsung vs Impor Foto) -->
+          <div class="flex flex-wrap items-center justify-between gap-2 bg-white p-2 rounded-xl border border-slate-200">
+            <div class="inline-flex rounded-lg bg-slate-100 p-1">
+              <button id="btn-scan-mode-camera" type="button" class="px-3 py-1.5 rounded-md text-xs font-semibold bg-white text-indigo-700 shadow-sm flex items-center gap-1.5 transition">
+                <i data-lucide="camera" class="w-3.5 h-3.5"></i>
+                <span>Kamera Langsung</span>
+              </button>
+              <button id="btn-scan-mode-edit" type="button" class="px-3 py-1.5 rounded-md text-xs font-medium text-slate-600 hover:text-slate-900 flex items-center gap-1.5 transition">
+                <i data-lucide="sliders-horizontal" class="w-3.5 h-3.5"></i>
+                <span>Pratinjau & Filter Halaman</span>
+              </button>
+            </div>
+
+            <label class="cursor-pointer px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold flex items-center gap-1.5 transition">
+              <i data-lucide="image-plus" class="w-3.5 h-3.5 text-indigo-600"></i>
+              <span>Tambah Foto / Galeri</span>
+              <input id="scanner-gallery-input" type="file" accept="image/*" multiple class="hidden" />
+            </label>
+          </div>
+
+          <!-- Camera Viewport Box -->
+          <div id="scanner-camera-panel" class="relative rounded-2xl overflow-hidden bg-slate-950 border border-slate-800 aspect-[4/3] flex items-center justify-center shadow-inner">
+            <video id="scanner-video" autoplay playsinline muted class="w-full h-full object-cover"></video>
+
+            <!-- Document Framing Guide Overlay -->
+            <div id="scanner-guide-overlay" class="pointer-events-none absolute inset-5 sm:inset-8 border-2 border-dashed border-emerald-400/80 rounded-xl flex flex-col justify-between p-3">
+              <div class="flex justify-between">
+                <span class="w-5 h-5 border-t-4 border-l-4 border-emerald-400 rounded-tl-md"></span>
+                <span class="px-2.5 py-0.5 rounded-full bg-slate-900/75 text-emerald-300 text-[10px] font-medium backdrop-blur-xs">
+                  Posisikan dokumen di dalam bingkai
+                </span>
+                <span class="w-5 h-5 border-t-4 border-r-4 border-emerald-400 rounded-tr-md"></span>
+              </div>
+              <div class="flex justify-between">
+                <span class="w-5 h-5 border-b-4 border-l-4 border-emerald-400 rounded-bl-md"></span>
+                <span class="w-5 h-5 border-b-4 border-r-4 border-emerald-400 rounded-br-md"></span>
+              </div>
+            </div>
+
+            <!-- Camera Fallback / Permission Error State -->
+            <div id="scanner-camera-fallback" class="hidden absolute inset-0 bg-slate-900/95 flex flex-col items-center justify-center p-6 text-center text-white">
+              <div class="w-12 h-12 rounded-full bg-slate-800 border border-slate-700 flex items-center justify-center mb-3 text-amber-400">
+                <i data-lucide="camera-off" class="w-6 h-6"></i>
+              </div>
+              <p id="scanner-camera-error-msg" class="text-xs sm:text-sm font-semibold text-slate-100">Kamera tidak tersedia atau izin ditolak</p>
+              <p class="text-[11px] text-slate-400 mt-1 max-w-sm">Anda tetap dapat memindai dokumen dengan mengunggah foto halaman dari galeri atau perangkat Anda.</p>
+              <div class="mt-4 flex flex-wrap justify-center gap-2">
+                <button id="btn-retry-camera" type="button" class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs font-semibold flex items-center gap-1.5 transition">
+                  <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
+                  <span>Coba Lagi Kamera</span>
+                </button>
+                <button id="btn-fallback-gallery" type="button" class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-xs font-semibold flex items-center gap-1.5 transition">
+                  <i data-lucide="folder-open" class="w-3.5 h-3.5"></i>
+                  <span>Pilih Foto Dokumen</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- Camera Controls Bar -->
+            <div id="scanner-camera-controls" class="absolute bottom-3 inset-x-3 flex items-center justify-between px-4 py-2 rounded-2xl bg-slate-900/80 backdrop-blur-md border border-white/10">
+              <button id="btn-toggle-torch" type="button" disabled class="p-2.5 rounded-xl bg-white/10 hover:bg-white/20 disabled:opacity-35 text-white text-xs flex items-center gap-1.5 transition" title="Lampu Kilat / Torch">
+                <i data-lucide="flashlight" class="w-4 h-4"></i>
+                <span class="hidden sm:inline">Kilat</span>
+              </button>
+
+              <!-- Shutter Button -->
+              <button id="btn-capture-photo" type="button" class="w-14 h-14 rounded-full bg-white p-1 shadow-lg hover:scale-105 active:scale-95 transition flex items-center justify-center" title="Ambil Foto Dokumen">
+                <span class="w-full h-full rounded-full border-2 border-indigo-600 bg-indigo-600/10 flex items-center justify-center">
+                  <i data-lucide="camera" class="w-5 h-5 text-indigo-700"></i>
+                </span>
+              </button>
+
+              <button id="btn-switch-camera" type="button" class="p-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs flex items-center gap-1.5 transition" title="Ganti Kamera Depan/Belakang">
+                <i data-lucide="switch-camera" class="w-4 h-4"></i>
+                <span class="hidden sm:inline">Balik Kamera</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Selected Page Preview & Enhancement Panel -->
+          <div id="scanner-edit-panel" class="hidden relative rounded-2xl overflow-hidden checkerboard-bg border border-slate-300 aspect-[4/3] flex items-center justify-center p-4">
+            <canvas id="scanner-preview-canvas" class="max-w-full max-h-full rounded-lg shadow-md bg-white"></canvas>
+            <div id="scanner-no-page-msg" class="text-center p-6">
+              <i data-lucide="file-scan" class="w-10 h-10 text-slate-400 mx-auto mb-2"></i>
+              <p class="text-xs font-semibold text-slate-700">Belum ada halaman yang dipindai</p>
+              <p class="text-[11px] text-slate-500 mt-1">Gunakan kamera atau klik "Tambah Foto / Galeri" untuk mulai memindai.</p>
+            </div>
+          </div>
+
+        </div>
+
+        <!-- Right Area: Enhancement Filters & Multi-Page Queue (5 Cols) -->
+        <div class="lg:col-span-5 flex flex-col justify-between gap-4">
+          
+          <div class="space-y-4">
+            <!-- Enhancement Filter Selector -->
+            <div class="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+                  <i data-lucide="sparkles" class="w-3.5 h-3.5 text-indigo-600"></i>
+                  Filter Peningkatan Dokumen
+                </span>
+                <div class="flex items-center gap-1">
+                  <button id="btn-rotate-ccw" type="button" disabled class="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100 disabled:opacity-40 transition" title="Putar 90° Kiri">
+                    <i data-lucide="rotate-ccw" class="w-3.5 h-3.5"></i>
+                  </button>
+                  <button id="btn-rotate-cw" type="button" disabled class="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100 disabled:opacity-40 transition" title="Putar 90° Kanan">
+                    <i data-lucide="rotate-cw" class="w-3.5 h-3.5"></i>
+                  </button>
+                </div>
+              </div>
+
+              <div class="grid grid-cols-3 gap-2">
+                <button type="button" data-filter="magic" class="scan-filter-btn active px-2.5 py-2 rounded-xl border-2 border-indigo-600 bg-indigo-50 text-indigo-900 text-[11px] font-semibold text-center transition">
+                  Dokumen Tajam
+                  <span class="block text-[9px] font-normal text-indigo-600 mt-0.5">Magic Scan</span>
+                </button>
+                <button type="button" data-filter="grayscale" class="scan-filter-btn px-2.5 py-2 rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 text-[11px] font-semibold text-center transition">
+                  Abu-abu
+                  <span class="block text-[9px] font-normal text-slate-400 mt-0.5">Grayscale</span>
+                </button>
+                <button type="button" data-filter="original" class="scan-filter-btn px-2.5 py-2 rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 text-[11px] font-semibold text-center transition">
+                  Warna Asli
+                  <span class="block text-[9px] font-normal text-slate-400 mt-0.5">Original</span>
+                </button>
+              </div>
+              <p class="text-[11px] text-slate-500 leading-snug">
+                Mode <strong>Dokumen Tajam</strong> membersihkan bayangan kertas & meningkatkan kontras teks agar hasil OCR & terjemahan maksimal.
+              </p>
+            </div>
+
+            <!-- Scanned Pages Queue Strip -->
+            <div class="bg-white rounded-xl border border-slate-200 p-4 space-y-2.5">
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-bold text-slate-900">Antrean Halaman Scan</span>
+                <button id="btn-clear-scans" type="button" class="hidden text-[11px] font-medium text-rose-600 hover:underline">
+                  Hapus Semua
+                </button>
+              </div>
+
+              <div id="scanner-thumbnails" class="flex items-center gap-2.5 overflow-x-auto py-1.5 min-h-[104px]">
+                <div class="w-full text-center py-6 text-[11px] text-slate-400 border border-dashed border-slate-200 rounded-xl">
+                  Ambil foto dokumen atau unggah gambar untuk menambahkan halaman ke antrean PDF.
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Compile Action Footer -->
+          <div class="bg-indigo-50/80 border border-indigo-200 rounded-xl p-3.5 space-y-2.5">
+            <div class="flex items-start gap-2 text-[11px] text-indigo-900">
+              <i data-lucide="cpu" class="w-4 h-4 text-indigo-600 shrink-0 mt-0.5"></i>
+              <span>Setelah dikompilasi ke PDF, aplikasi otomatis menjalankan <strong>OCR Pintar</strong> untuk mengenali posisi teks, tabel, dan kata benda sebelum diterjemahkan.</span>
+            </div>
+            <button id="btn-compile-scan-pdf" type="button" disabled class="w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 disabled:cursor-not-allowed text-white font-semibold text-xs sm:text-sm shadow-sm flex items-center justify-center gap-2 transition">
+              <i data-lucide="file-check-2" class="w-4 h-4"></i>
+              <span>Selesai & Buat PDF (<span id="btn-compile-count">0</span> Hal)</span>
+            </button>
+          </div>
+
+        </div>
+      </div>
+
+    </div>
+  </div>
+
+  <!-- Application Logic -->
+  <script>
+// ... existing code ... -->
+      canvasOriginal: document.getElementById('canvas-original'),
+      canvasTranslated: document.getElementById('canvas-translated'),
+      translatedOverlay: document.getElementById('translated-placeholder-overlay'),
+      toastContainer: document.getElementById('toast-container'),
+      // Scanner Elements
+      btnOpenScanner: document.getElementById('btn-open-scanner'),
+      btnInlineScanner: document.getElementById('btn-inline-scanner'),
+      scannerModal: document.getElementById('scanner-modal'),
+      btnCloseScanner: document.getElementById('btn-close-scanner'),
+      scannerPageBadge: document.getElementById('scanner-page-badge'),
+      btnScanModeCamera: document.getElementById('btn-scan-mode-camera'),
+      btnScanModeEdit: document.getElementById('btn-scan-mode-edit'),
+      scannerGalleryInput: document.getElementById('scanner-gallery-input'),
+      scannerCameraPanel: document.getElementById('scanner-camera-panel'),
+      scannerVideo: document.getElementById('scanner-video'),
+      scannerCameraFallback: document.getElementById('scanner-camera-fallback'),
+      scannerCameraErrorMsg: document.getElementById('scanner-camera-error-msg'),
+      btnRetryCamera: document.getElementById('btn-retry-camera'),
+      btnFallbackGallery: document.getElementById('btn-fallback-gallery'),
+      btnToggleTorch: document.getElementById('btn-toggle-torch'),
+      btnCapturePhoto: document.getElementById('btn-capture-photo'),
+      btnSwitchCamera: document.getElementById('btn-switch-camera'),
+      scannerEditPanel: document.getElementById('scanner-edit-panel'),
+      scannerPreviewCanvas: document.getElementById('scanner-preview-canvas'),
+      scannerNoPageMsg: document.getElementById('scanner-no-page-msg'),
+      btnRotateCcw: document.getElementById('btn-rotate-ccw'),
+      btnRotateCw: document.getElementById('btn-rotate-cw'),
+      scanFilterBtns: document.querySelectorAll('.scan-filter-btn'),
+      btnClearScans: document.getElementById('btn-clear-scans'),
+      scannerThumbnails: document.getElementById('scanner-thumbnails'),
+      btnCompileScanPdf: document.getElementById('btn-compile-scan-pdf'),
+      btnCompileCount: document.getElementById('btn-compile-count')
+    };
+
+    // Scanner State
+    const scannerState = {
+      isOpen: false,
+      mode: 'camera', // 'camera' | 'edit'
+      stream: null,
+      facingMode: 'environment',
+      torchOn: false,
+      activeFilter: 'magic', // 'magic' | 'grayscale' | 'original'
+      pages: [], // Array of { id, rawCanvas, processedDataUrl, rotation, filter }
+      selectedIndex: -1
+    };
+
+    // ==========================================
+    // 1. UI Helpers (Toast Notifications & Logs)
+    // ==========================================
+// ... existing code ... -->
+        // Sample background color right next to text & text color from rendered canvas
+        const sampleColors = sampleTextAndBgColor(origCtx, x, yBaseline, width, height);
+
+        rawItems.push({
+          text: item.str,
+          x,
+          yBaseline,
+          yTop: yBaseline - height * 0.82,
+          width: Math.max(width, 4),
+          height,
+          fontSizePx: fontHeight,
+          fontSizePt: fontHeight / RENDER_SCALE,
+          fontCategory,
+          isBold,
+          isItalic,
+          bgColor: sampleColors.bgColor,
+          textColor: sampleColors.textColor
+        });
+      }
+
+      // 2b. OCR Fallback (Tesseract.js) when the PDF page is a scanned image without embedded text layer
+      if (rawItems.length === 0 && typeof Tesseract !== 'undefined') {
+        appendLog(`Halaman ${pageNum}: Halaman berbasis gambar/scan terdeteksi. Menjalankan OCR otomatis...`, 'accent');
+        try {
+          const ocrResult = await Tesseract.recognize(origCanvas, 'eng+ind');
+          const lines = ocrResult?.data?.lines || [];
+          for (const line of lines) {
+            const cleanText = (line.text || '').replace(/\s+/g, ' ').trim();
+            if (!cleanText || (line.confidence !== undefined && line.confidence < 35)) continue;
+
+            const bbox = line.bbox;
+            const x = bbox.x0;
+            const yTop = bbox.y0;
+            const width = Math.max(8, bbox.x1 - bbox.x0);
+            const height = Math.max(10, bbox.y1 - bbox.y0);
+            const yBaseline = bbox.y1 - height * 0.16;
+
+            const sampleColors = sampleTextAndBgColor(origCtx, x, yBaseline, width, height);
+
+            rawItems.push({
+              text: cleanText,
+              x,
+              yBaseline,
+              yTop,
+              width,
+              height,
+              fontSizePx: height * 0.88,
+              fontSizePt: (height * 0.88) / RENDER_SCALE,
+              fontCategory: 'sans-serif',
+              isBold: height > 28,
+              isItalic: false,
+              bgColor: sampleColors.bgColor,
+              textColor: sampleColors.textColor
+            });
+          }
+          if (rawItems.length > 0) {
+            appendLog(`Halaman ${pageNum}: OCR berhasil mengekstrak ${rawItems.length} baris teks dari hasil scan.`, 'success');
+          }
+        } catch (ocrErr) {
+          console.warn('OCR warning:', ocrErr);
+          appendLog(`Halaman ${pageNum}: Peringatan OCR (${ocrErr.message}).`, 'error');
+        }
+      }
+
+      // 3. Group horizontally adjacent items on the same line (without merging across table cell gaps!)
+// ... existing code ... -->
+    el.btnDownloadPdf.addEventListener('click', () => {
+      if (!state.generatedPdfBytes) return;
+
+      const blob = new Blob([state.generatedPdfBytes], { type: 'application/pdf' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      const baseName = state.file ? state.file.name.replace(/\.pdf$/i, '') : 'Dokumen';
+      const targetCode = el.targetLang.value.replace(/\s+/g, '_');
+
+      a.href = url;
+      a.download = `${baseName}_Translated_${targetCode}.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+
+      showToast('Mengunduh PDF', `File "${a.download}" berhasil dibuat dan diunduh.`, 'success');
+    });
+
+    // ==========================================
+    // 9. Built-in PDF Scanner (Camera, Filters, Queue & PDF Compilation)
+    // ==========================================
+    function stopScannerCamera() {
+      if (scannerState.stream) {
+        scannerState.stream.getTracks().forEach(track => track.stop());
+        scannerState.stream = null;
+      }
+      scannerState.torchOn = false;
+      el.scannerVideo.srcObject = null;
+      el.btnToggleTorch.disabled = true;
+    }
+
+    async function startScannerCamera() {
+      stopScannerCamera();
+      el.scannerCameraFallback.classList.add('hidden');
+
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        el.scannerCameraErrorMsg.textContent = 'Browser ini tidak mendukung akses kamera langsung.';
+        el.scannerCameraFallback.classList.remove('hidden');
+        return;
+      }
+
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            facingMode: { ideal: scannerState.facingMode },
+            width: { ideal: 1920 },
+            height: { ideal: 1440 }
+          },
+          audio: false
+        });
+
+        scannerState.stream = stream;
+        el.scannerVideo.srcObject = stream;
+        await el.scannerVideo.play();
+
+        // Check torch/flashlight capability
+        const videoTrack = stream.getVideoTracks()[0];
+        const capabilities = videoTrack?.getCapabilities ? videoTrack.getCapabilities() : {};
+        el.btnToggleTorch.disabled = !capabilities.torch;
+      } catch (err) {
+        console.warn('Camera access error:', err);
+        el.scannerCameraErrorMsg.textContent =
+          err.name === 'NotAllowedError'
+            ? 'Izin akses kamera ditolak oleh pengguna/browser.'
+            : 'Kamera tidak terdeteksi pada perangkat ini.';
+        el.scannerCameraFallback.classList.remove('hidden');
+      }
+    }
+
+    function setScannerMode(mode) {
+      scannerState.mode = mode;
+      if (mode === 'camera') {
+        el.btnScanModeCamera.className = 'px-3 py-1.5 rounded-md text-xs font-semibold bg-white text-indigo-700 shadow-sm flex items-center gap-1.5 transition';
+        el.btnScanModeEdit.className = 'px-3 py-1.5 rounded-md text-xs font-medium text-slate-600 hover:text-slate-900 flex items-center gap-1.5 transition';
+        el.scannerCameraPanel.classList.remove('hidden');
+        el.scannerEditPanel.classList.add('hidden');
+        if (scannerState.isOpen && !scannerState.stream) {
+          startScannerCamera();
+        }
+      } else {
+        el.btnScanModeEdit.className = 'px-3 py-1.5 rounded-md text-xs font-semibold bg-white text-indigo-700 shadow-sm flex items-center gap-1.5 transition';
+        el.btnScanModeCamera.className = 'px-3 py-1.5 rounded-md text-xs font-medium text-slate-600 hover:text-slate-900 flex items-center gap-1.5 transition';
+        el.scannerCameraPanel.classList.add('hidden');
+        el.scannerEditPanel.classList.remove('hidden');
+        renderSelectedScanPreview();
+      }
+    }
+
+    function openScannerModal() {
+      if (state.isTranslating || state.isUploading) {
+        showToast('Sedang Memproses', 'Tunggu atau batalkan proses yang sedang berjalan sebelum membuka scanner.', 'warning');
+        return;
+      }
+      scannerState.isOpen = true;
+      el.scannerModal.classList.remove('hidden');
+      setScannerMode('camera');
+      updateScannerQueueUI();
+    }
+
+    function closeScannerModal() {
+      scannerState.isOpen = false;
+      stopScannerCamera();
+      el.scannerModal.classList.add('hidden');
+    }
+
+    /**
+     * Applies rotation (0, 90, 180, 270) and document enhancement filter ('magic' | 'grayscale' | 'original')
+     * onto a source canvas and returns a crisp high-resolution JPEG Data URL.
+     */
+    function processScannedCanvas(rawCanvas, rotationDeg = 0, filterType = 'magic') {
+      const normalizedRot = ((rotationDeg % 360) + 360) % 360;
+      const swapDims = normalizedRot === 90 || normalizedRot === 270;
+
+      // Cap max dimension at 2200px to maintain sharp OCR quality without excessive memory use
+      const maxDim = 2200;
+      const scale = Math.min(1, maxDim / Math.max(rawCanvas.width, rawCanvas.height));
+      const srcW = Math.round(rawCanvas.width * scale);
+      const srcH = Math.round(rawCanvas.height * scale);
+
+      const outCanvas = document.createElement('canvas');
+      outCanvas.width = swapDims ? srcH : srcW;
+      outCanvas.height = swapDims ? srcW : srcH;
+
+      const ctx = outCanvas.getContext('2d', { willReadFrequently: true });
+      ctx.save();
+      ctx.translate(outCanvas.width / 2, outCanvas.height / 2);
+      ctx.rotate((normalizedRot * Math.PI) / 180);
+      ctx.drawImage(rawCanvas, -srcW / 2, -srcH / 2, srcW, srcH);
+      ctx.restore();
+
+      if (filterType !== 'original') {
+        const imgData = ctx.getImageData(0, 0, outCanvas.width, outCanvas.height);
+        const data = imgData.data;
+
+        for (let i = 0; i < data.length; i += 4) {
+          // Luminance grayscale
+          const lum = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+
+          if (filterType === 'grayscale') {
+            // Clean slightly contrasted grayscale
+            const g = Math.min(255, Math.max(0, (lum - 128) * 1.15 + 132));
+            data[i] = data[i + 1] = data[i + 2] = g;
+          } else if (filterType === 'magic') {
+            // Magic Scan: whitens paper shadows & sharpens dark ink text for OCR
+            let enhanced = (lum - 125) * 1.75 + 145;
+            if (enhanced > 215) enhanced = 255; // Pure white paper background
+            else if (enhanced < 45) enhanced = Math.max(0, enhanced * 0.65); // Crisp dark ink
+            const val = Math.min(255, Math.max(0, enhanced));
+            data[i] = data[i + 1] = data[i + 2] = val;
+          }
+        }
+        ctx.putImageData(imgData, 0, 0);
+      }
+
+      return outCanvas;
+    }
+
+    function addScannedSourceCanvas(rawCanvas) {
+      const processedCanvas = processScannedCanvas(rawCanvas, 0, scannerState.activeFilter);
+      const pageEntry = {
+        id: `scan_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        rawCanvas,
+        processedDataUrl: processedCanvas.toDataURL('image/jpeg', 0.92),
+        rotation: 0,
+        filter: scannerState.activeFilter
+      };
+
+      scannerState.pages.push(pageEntry);
+      scannerState.selectedIndex = scannerState.pages.length - 1;
+      updateScannerQueueUI();
+      showToast('Halaman Ditambahkan', `Halaman ke-${scannerState.pages.length} berhasil dipindai.`, 'success');
+    }
+
+    function reprocessSelectedScanPage() {
+      const idx = scannerState.selectedIndex;
+      if (idx < 0 || idx >= scannerState.pages.length) return;
+
+      const page = scannerState.pages[idx];
+      page.filter = scannerState.activeFilter;
+      const processedCanvas = processScannedCanvas(page.rawCanvas, page.rotation, page.filter);
+      page.processedDataUrl = processedCanvas.toDataURL('image/jpeg', 0.92);
+
+      updateScannerQueueUI();
+      if (scannerState.mode === 'edit') {
+        renderSelectedScanPreview();
+      }
+    }
+
+    function renderSelectedScanPreview() {
+      const idx = scannerState.selectedIndex;
+      const hasPage = idx >= 0 && idx < scannerState.pages.length;
+
+      el.btnRotateCcw.disabled = !hasPage;
+      el.btnRotateCw.disabled = !hasPage;
+
+      if (!hasPage) {
+        el.scannerPreviewCanvas.classList.add('hidden');
+        el.scannerNoPageMsg.classList.remove('hidden');
+        return;
+      }
+
+      el.scannerNoPageMsg.classList.add('hidden');
+      el.scannerPreviewCanvas.classList.remove('hidden');
+
+      const page = scannerState.pages[idx];
+      const img = new Image();
+      img.onload = () => {
+        const c = el.scannerPreviewCanvas;
+        c.width = img.width;
+        c.height = img.height;
+        c.getContext('2d').drawImage(img, 0, 0);
+      };
+      img.src = page.processedDataUrl;
+    }
+
+    function updateScannerQueueUI() {
+      const count = scannerState.pages.length;
+      el.scannerPageBadge.textContent = `${count} Halaman Dipindai`;
+      el.btnCompileCount.textContent = String(count);
+      el.btnCompileScanPdf.disabled = count === 0;
+      el.btnRotateCcw.disabled = count === 0;
+      el.btnRotateCw.disabled = count === 0;
+
+      if (count > 0) {
+        el.btnClearScans.classList.remove('hidden');
+      } else {
+        el.btnClearScans.classList.add('hidden');
+      }
+
+      el.scannerThumbnails.innerHTML = '';
+      if (count === 0) {
+        el.scannerThumbnails.innerHTML = `
+          <div class="w-full text-center py-6 text-[11px] text-slate-400 border border-dashed border-slate-200 rounded-xl">
+            Ambil foto dokumen atau unggah gambar untuk menambahkan halaman ke antrean PDF.
+          </div>`;
+        return;
+      }
+
+      scannerState.pages.forEach((page, idx) => {
+        const isSelected = idx === scannerState.selectedIndex;
+        const card = document.createElement('div');
+        card.className = `relative shrink-0 w-20 h-24 rounded-xl overflow-hidden border-2 cursor-pointer group transition ${
+          isSelected ? 'border-indigo-600 ring-2 ring-indigo-500/20' : 'border-slate-200 hover:border-indigo-400'
+        }`;
+
+        card.innerHTML = `
+          <img src="${page.processedDataUrl}" alt="Halaman ${idx + 1}" class="w-full h-full object-cover bg-white" />
+          <span class="absolute bottom-1 left-1 px-1.5 py-0.5 rounded bg-slate-900/80 text-white text-[10px] font-bold">
+            ${idx + 1}
+          </span>
+          <div class="absolute top-1 right-1 flex gap-0.5 opacity-95">
+            ${idx > 0 ? `<button type="button" data-action="left" title="Geser Kiri" class="w-5 h-5 rounded bg-slate-900/75 hover:bg-indigo-600 text-white flex items-center justify-center text-[10px]">‹</button>` : ''}
+            ${idx < count - 1 ? `<button type="button" data-action="right" title="Geser Kanan" class="w-5 h-5 rounded bg-slate-900/75 hover:bg-indigo-600 text-white flex items-center justify-center text-[10px]">›</button>` : ''}
+            <button type="button" data-action="delete" title="Hapus Halaman" class="w-5 h-5 rounded bg-rose-600/90 hover:bg-rose-700 text-white flex items-center justify-center text-[10px]">✕</button>
+          </div>
+        `;
+
+        card.addEventListener('click', (e) => {
+          const actionBtn = e.target.closest('button[data-action]');
+          if (actionBtn) {
+            e.stopPropagation();
+            const action = actionBtn.dataset.action;
+            if (action === 'delete') {
+              scannerState.pages.splice(idx, 1);
+              scannerState.selectedIndex = Math.min(scannerState.selectedIndex, scannerState.pages.length - 1);
+              updateScannerQueueUI();
+              if (scannerState.mode === 'edit') renderSelectedScanPreview();
+            } else if (action === 'left' && idx > 0) {
+              const temp = scannerState.pages[idx - 1];
+              scannerState.pages[idx - 1] = scannerState.pages[idx];
+              scannerState.pages[idx] = temp;
+              scannerState.selectedIndex = idx - 1;
+              updateScannerQueueUI();
+            } else if (action === 'right' && idx < scannerState.pages.length - 1) {
+              const temp = scannerState.pages[idx + 1];
+              scannerState.pages[idx + 1] = scannerState.pages[idx];
+              scannerState.pages[idx] = temp;
+              scannerState.selectedIndex = idx + 1;
+              updateScannerQueueUI();
+            }
+            return;
+          }
+
+          scannerState.selectedIndex = idx;
+          setScannerMode('edit');
+          updateScannerQueueUI();
+        });
+
+        el.scannerThumbnails.appendChild(card);
+      });
+    }
+
+    async function compileScannedPagesToPDF() {
+      if (scannerState.pages.length === 0) return;
+
+      el.btnCompileScanPdf.disabled = true;
+      const origHtml = el.btnCompileScanPdf.innerHTML;
+      el.btnCompileScanPdf.innerHTML = `<i data-lucide="loader-2" class="w-4 h-4 animate-spin"></i><span>Menyusun PDF...</span>`;
+      lucide.createIcons({ nodes: [el.btnCompileScanPdf] });
+
+      try {
+        const { PDFDocument } = PDFLib;
+        const pdfDoc = await PDFDocument.create();
+
+        for (const page of scannerState.pages) {
+          const jpgImage = await pdfDoc.embedJpg(page.processedDataUrl);
+          // Scale page nicely to standard A4 width (595.28 pt) preserving aspect ratio
+          const targetWidthPt = 595.28;
+          const aspectRatio = jpgImage.height / jpgImage.width;
+          const targetHeightPt = targetWidthPt * aspectRatio;
+
+          const pdfPage = pdfDoc.addPage([targetWidthPt, targetHeightPt]);
+          pdfPage.drawImage(jpgImage, {
+            x: 0,
+            y: 0,
+            width: targetWidthPt,
+            height: targetHeightPt
+          });
+        }
+
+        const pdfBytes = await pdfDoc.save();
+        const timestamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+        const scannedFile = new File([pdfBytes], `Scan_Dokumen_${timestamp}.pdf`, {
+          type: 'application/pdf'
+        });
+
+        closeScannerModal();
+        await handleFileSelect(scannedFile);
+        showToast('PDF Hasil Scan Siap', `${scannerState.pages.length} halaman berhasil dikompilasi ke PDF. Klik "Terjemahkan Dokumen Sekarang" untuk memproses.`, 'success');
+      } catch (err) {
+        console.error('Failed to compile scanned PDF:', err);
+        showToast('Gagal Membuat PDF', 'Terjadi kesalahan saat menyusun halaman hasil scan menjadi PDF.', 'error');
+      } finally {
+        el.btnCompileScanPdf.innerHTML = origHtml;
+        el.btnCompileScanPdf.disabled = scannerState.pages.length === 0;
+        lucide.createIcons({ nodes: [el.btnCompileScanPdf] });
+      }
+    }
+
+    // Scanner Event Listeners
+    el.btnOpenScanner.addEventListener('click', openScannerModal);
+    el.btnInlineScanner.addEventListener('click', (e) => {
+      e.stopPropagation(); // Prevent triggering file input on dropZone
+      openScannerModal();
+    });
+    el.btnCloseScanner.addEventListener('click', closeScannerModal);
+
+    el.btnScanModeCamera.addEventListener('click', () => setScannerMode('camera'));
+    el.btnScanModeEdit.addEventListener('click', () => setScannerMode('edit'));
+
+    el.btnRetryCamera.addEventListener('click', startScannerCamera);
+    el.btnFallbackGallery.addEventListener('click', () => el.scannerGalleryInput.click());
+
+    el.btnSwitchCamera.addEventListener('click', () => {
+      scannerState.facingMode = scannerState.facingMode === 'environment' ? 'user' : 'environment';
+      startScannerCamera();
+    });
+
+    el.btnToggleTorch.addEventListener('click', async () => {
+      if (!scannerState.stream) return;
+      const track = scannerState.stream.getVideoTracks()[0];
+      if (!track) return;
+      try {
+        scannerState.torchOn = !scannerState.torchOn;
+        await track.applyConstraints({ advanced: [{ torch: scannerState.torchOn }] });
+        el.btnToggleTorch.classList.toggle('bg-amber-400', scannerState.torchOn);
+        el.btnToggleTorch.classList.toggle('text-slate-950', scannerState.torchOn);
+      } catch (e) {
+        showToast('Kilat Tidak Didukung', 'Perangkat tidak mengizinkan kontrol lampu kilat.', 'warning');
+      }
+    });
+
+    el.btnCapturePhoto.addEventListener('click', () => {
+      const video = el.scannerVideo;
+      if (!video || !video.videoWidth) {
+        showToast('Kamera Belum Siap', 'Pastikan kamera aktif atau gunakan tombol "Tambah Foto / Galeri".', 'warning');
+        return;
+      }
+
+      const rawCanvas = document.createElement('canvas');
+      rawCanvas.width = video.videoWidth;
+      rawCanvas.height = video.videoHeight;
+      rawCanvas.getContext('2d').drawImage(video, 0, 0);
+
+      addScannedSourceCanvas(rawCanvas);
+    });
+
+    el.scannerGalleryInput.addEventListener('change', async (e) => {
+      const files = Array.from(e.target.files || []);
+      if (files.length === 0) return;
+
+      for (const imgFile of files) {
+        await new Promise((resolve) => {
+          const url = URL.createObjectURL(imgFile);
+          const img = new Image();
+          img.onload = () => {
+            const rawCanvas = document.createElement('canvas');
+            rawCanvas.width = img.width;
+            rawCanvas.height = img.height;
+            rawCanvas.getContext('2d').drawImage(img, 0, 0);
+            URL.revokeObjectURL(url);
+            addScannedSourceCanvas(rawCanvas);
+            resolve();
+          };
+          img.onerror = () => {
+            URL.revokeObjectURL(url);
+            resolve();
+          };
+          img.src = url;
+        });
+      }
+
+      el.scannerGalleryInput.value = '';
+      setScannerMode('edit');
+    });
+
+    el.scanFilterBtns.forEach(btn => {
+      btn.addEventListener('click', () => {
+        scannerState.activeFilter = btn.dataset.filter;
+        el.scanFilterBtns.forEach(b => {
+          if (b.dataset.filter === scannerState.activeFilter) {
+            b.className = 'scan-filter-btn active px-2.5 py-2 rounded-xl border-2 border-indigo-600 bg-indigo-50 text-indigo-900 text-[11px] font-semibold text-center transition';
+          } else {
+            b.className = 'scan-filter-btn px-2.5 py-2 rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 text-[11px] font-semibold text-center transition';
+          }
+        });
+        reprocessSelectedScanPage();
+      });
+    });
+
+    el.btnRotateCcw.addEventListener('click', () => {
+      const page = scannerState.pages[scannerState.selectedIndex];
+      if (!page) return;
+      page.rotation = (page.rotation - 90) % 360;
+      reprocessSelectedScanPage();
+    });
+
+    el.btnRotateCw.addEventListener('click', () => {
+      const page = scannerState.pages[scannerState.selectedIndex];
+      if (!page) return;
+      page.rotation = (page.rotation + 90) % 360;
+      reprocessSelectedScanPage();
+    });
+
+    el.btnClearScans.addEventListener('click', () => {
+      scannerState.pages = [];
+      scannerState.selectedIndex = -1;
+      updateScannerQueueUI();
+      renderSelectedScanPreview();
+    });
+
+    el.btnCompileScanPdf.addEventListener('click', compileScannedPagesToPDF);
+  </script>
+</body>
+</html>

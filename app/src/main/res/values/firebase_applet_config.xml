@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8" standalone="no"?>
+<resources>
+    <string name="firestore_database_id" translatable="false">ai-studio-android-remixpdf-259ab41c-3fb0-41df-bb80-d77d027d7b6d</string>
+    <string name="recaptcha_site_key" translatable="false">6LfMz0AuAAAAALput6P0OxGl4tfI7tY-TAF88Z-K</string>
+</resources>
