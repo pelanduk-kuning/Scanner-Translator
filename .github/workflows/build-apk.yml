@@ -3,7 +3,7 @@ name: Build Android APK
 on:
   push:
     branches: [ main, master ]
-  workflow_dispatch:
+  workflow_dispatch: # Memungkinkan Anda menjalankan build secara manual kapan saja
 
 jobs:
   build:
@@ -18,17 +18,22 @@ jobs:
         with:
           java-version: '21'
           distribution: 'temurin'
-          cache: 'gradle'
+          cache: 'gradle' # Mempercepat build berikutnya dengan menyimpan cache dependensi
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v4
 
-      # --- LANGKAH BARU: SUNTIKKAN FILE RAHASIA ---
-      - name: Buat file google-services.json dan local.properties
+      - name: Suntikkan file google-services.json dan local.properties
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+          LOCAL_PROPERTIES: ${{ secrets.LOCAL_PROPERTIES }}
         run: |
-          echo "${{ secrets.GOOGLE_SERVICES_JSON }}" | base64 -d > app/google-services.json
-          echo "${{ secrets.LOCAL_PROPERTIES }}" > local.properties
-      # -------------------------------------------
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            echo "$GOOGLE_SERVICES_JSON" | base64 -d > app/google-services.json
+          fi
+          if [ -n "$LOCAL_PROPERTIES" ]; then
+            echo "$LOCAL_PROPERTIES" > local.properties
+          fi
 
       - name: Beri izin eksekusi gradlew
         run: chmod +x gradlew
@@ -39,5 +44,8 @@ jobs:
       - name: Upload hasil APK
         uses: actions/upload-artifact@v7
         with:
+          name: app-debug
+          path: app/build/outputs/apk/debug/*.apk
+
           name: app-debug
           path: app/build/outputs/apk/debug/*.apk
