@@ -54,7 +54,20 @@ service cloud.firestore {
           && data.updatedAt <= request.time;
     }
 
-    // =========================================================================
+     // Validasi perubahan kuota token: hanya boleh berkurang saat pemakaian,
+    // atau di-reset ke maksimal dailyQuotaLimit (5) jika tanggal reset berubah.
+    function isValidTokenChange() {
+      let oldTokens = ('freeTokens' in existing()) ? existing().freeTokens : 0;
+      let newTokens = ('freeTokens' in incoming()) ? incoming().freeTokens : oldTokens;
+      let oldDate = ('lastQuotaResetDate' in existing()) ? existing().lastQuotaResetDate : '';
+      let newDate = ('lastQuotaResetDate' in incoming()) ? incoming().lastQuotaResetDate : oldDate;
+      let dailyLimit = ('dailyQuotaLimit' in existing()) ? existing().dailyQuotaLimit : 5;
+
+      return (newTokens == oldTokens && newDate == oldDate)
+          || (newTokens < oldTokens && newTokens >= 0 && newDate == oldDate)
+          || (newDate != oldDate && newDate.size() == 10 && newTokens <= dailyLimit && newTokens >= oldTokens);
+
+// =========================================================================
     // User Accounts (Private PII: strictly owner-only, never listable)
     // =========================================================================
 
