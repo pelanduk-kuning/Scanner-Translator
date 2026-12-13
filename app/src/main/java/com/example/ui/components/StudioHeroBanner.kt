@@ -7,16 +7,15 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.UploadFile
@@ -37,6 +36,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.UserAccountRepository
 import com.example.model.LoadedPdfDocument
 import com.example.ui.theme.StudioAmberBright
 import com.example.ui.theme.StudioCoral
@@ -55,7 +55,8 @@ fun StudioHeroBanner(
     onPickPdf: () -> Unit,
     onOpenScanner: () -> Unit,
     onLoadSamplePdf: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    remainingTokens: Int = UserAccountRepository.INITIAL_FREE_TOKENS
 ) {
     val heroShape = MaterialTheme.shapes.extraLarge
     val heroGradient = Brush.linearGradient(
@@ -132,29 +133,39 @@ fun StudioHeroBanner(
                     }
                 }
 
-                if (loadedDocument != null) {
-                    Surface(
-                        shape = CircleShape,
-                        color = StudioEmeraldLight.copy(alpha = 0.22f),
-                        border = BorderStroke(1.dp, StudioEmeraldLight.copy(alpha = 0.55f))
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    TokenQuotaBadge(
+                        remainingTokens = remainingTokens,
+                        modifier = Modifier.testTag("hero_token_quota_badge")
+                    )
+
+                    if (loadedDocument != null) {
+                        Surface(
+                            shape = CircleShape,
+                            color = StudioEmeraldLight.copy(alpha = 0.22f),
+                            border = BorderStroke(1.dp, StudioEmeraldLight.copy(alpha = 0.55f))
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.CheckCircle,
-                                contentDescription = null,
-                                tint = StudioEmeraldLight,
-                                modifier = Modifier.size(13.dp)
-                            )
-                            Text(
-                                text = "Siap • ${loadedDocument.pageCount} Hal",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = Color.White
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.CheckCircle,
+                                    contentDescription = null,
+                                    tint = StudioEmeraldLight,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    text = "Siap • ${loadedDocument.pageCount} Hal",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White
+                                )
+                            }
                         }
                     }
                 }
@@ -210,6 +221,43 @@ fun StudioHeroBanner(
                         .testTag("hero_sample_button")
                 )
             }
+        }
+    }
+}
+
+@Composable
+fun TokenQuotaBadge(
+    remainingTokens: Int,
+    modifier: Modifier = Modifier
+) {
+    val isLow = remainingTokens <= 2
+    val badgeColor = if (isLow) StudioCoral else StudioEmeraldLight
+
+    Surface(
+        shape = CircleShape,
+        color = badgeColor.copy(alpha = 0.24f),
+        border = BorderStroke(1.dp, badgeColor.copy(alpha = 0.65f)),
+        modifier = modifier
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Default.Bolt,
+                contentDescription = "Sisa Token Gratis",
+                tint = if (isLow) StudioAmberBright else StudioEmeraldLight,
+                modifier = Modifier.size(14.dp)
+            )
+            Text(
+                text = "$remainingTokens Token",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
