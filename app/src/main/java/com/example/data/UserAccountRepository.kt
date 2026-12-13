@@ -15,6 +15,9 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 class UserAccountRepository(
     private val db: FirebaseFirestore
@@ -28,6 +31,9 @@ class UserAccountRepository(
     private fun requireUserId(): String =
         Firebase.auth.currentUser?.uid
             ?: throw IllegalStateException("Sesi Google tidak aktif. Silakan masuk kembali.")
+
+    private fun todayDateString(): String =
+        SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
 
     fun observeUserAccount(userId: String): Flow<UserAccount?> {
         val docPath = "users/$userId"
@@ -110,6 +116,9 @@ class UserAccountRepository(
                     "preferredTargetLanguage" to trimmedLang,
                     "registrationCompleted" to true,
                     "photoUrl" to trimmedPhotoUrl,
+                    "freeTokens" to INITIAL_FREE_TOKENS,
+                    "dailyQuotaLimit" to DAILY_QUOTA_LIMIT,
+                    "lastQuotaResetDate" to todayDateString(),
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 ).filterValues { it != null }
@@ -173,6 +182,120 @@ class UserAccountRepository(
         }
     }
 
+    /**
+     * Mengecek pergantian hari. Jika tanggal reset berbeda dengan hari ini dan saldo
+     * di bawah batas harian (5), saldo otomatis diisi ulang ke 5 token gratis.
+     */
+    suspend fun checkAndResetDailyQuota(): Result<Int> {
+        val uid = try {
+            requireUserId()
+        } catch (e: Exception) {
+            return Result.failure(e)
+        }
+
+        val docPath = "users/$uid"
+        val docRef = db.collection("users").document(uid)
+        val today = todayDateString()
+
+        return try {
+            val updatedBalance = db.runTransaction { transaction ->
+                val snapshot = transaction.get(docRef)
+                if (!snapshot.exists()) {
+                    return@runTransaction 0
+                }
+
+                val currentTokens = snapshot.getLong("freeTokens")?.toInt() ?: INITIAL_FREE_TOKENS
+                val lastResetDate = snapshot.getString("lastQuotaResetDate") ?: ""
+                val dailyLimit = snapshot.getLong("dailyQuotaLimit")?.toInt() ?: DAILY_QUOTA_LIMIT
+
+                if (lastResetDate != today) {
+                    val newTokens = maxOf(currentTokens, dailyLimit)
+                    transaction.update(
+                        docRef,
+                        mapOf(
+                            "freeTokens" to newTokens,
+                            "lastQuotaResetDate" to today,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                    newTokens
+                } else {
+                    currentTokens
+                }
+            }.await()
+            Result.success(updatedBalance)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Memotong token kuota gratis secara atomik sebelum menerjemahkan dokumen/foto.
+     * Otomatis melakukan reset harian terlebih dahulu jika hari telah berganti.
+     */
+    suspend fun consumeTokens(cost: Int = 1): Result<Int> {
+        if (cost <= 0) {
+            return Result.failure(IllegalArgumentException("Jumlah pemakaian token tidak valid."))
+        }
+
+        val uid = try {
+            requireUserId()
+        } catch (e: Exception) {
+            return Result.failure(e)
+        }
+
+        val docPath = "users/$uid"
+        val docRef = db.collection("users").document(uid)
+        val today = todayDateString()
+
+        return try {
+            val remainingBalance = db.runTransaction { transaction ->
+                val snapshot = transaction.get(docRef)
+                if (!snapshot.exists()) {
+                    throw IllegalStateException("Profil akun tidak ditemukan. Silakan lengkapi pendaftaran.")
+                }
+
+                val rawTokens = snapshot.getLong("freeTokens")?.toInt() ?: INITIAL_FREE_TOKENS
+                val lastResetDate = snapshot.getString("lastQuotaResetDate") ?: ""
+                val dailyLimit = snapshot.getLong("dailyQuotaLimit")?.toInt() ?: DAILY_QUOTA_LIMIT
+
+                val availableTokens = if (lastResetDate != today) {
+                    maxOf(rawTokens, dailyLimit)
+                } else {
+                    rawTokens
+                }
+
+                if (availableTokens < cost) {
+                    throw IllegalStateException(
+                        "Kuota token gratis tidak mencukupi (Sisa: $availableTokens, Dibutuhkan: $cost). Silakan coba lagi besok."
+                    )
+                }
+
+                val newBalance = availableTokens - cost
+                val updates = mutableMapOf<String, Any>(
+                    "freeTokens" to newBalance,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (lastResetDate != today) {
+                    updates["lastQuotaResetDate"] = today
+                }
+
+                transaction.update(docRef, updates)
+                newBalance
+            }.await()
+
+            Result.success(remainingBalance)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
     private fun validateAccountFields(
         email: String,
         fullName: String,
@@ -207,5 +330,7 @@ class UserAccountRepository(
 
     companion object {
         private val EMAIL_REGEX = Regex("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$")
+        const val INITIAL_FREE_TOKENS = 10
+        const val DAILY_QUOTA_LIMIT = 5
     }
 }
