@@ -11,6 +11,7 @@ import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.ai.GeminiPdfTranslatorRepository
+import com.example.data.UserAccountRepository
 import com.example.model.LoadedPdfDocument
 import com.example.model.LogLevel
 import com.example.model.PreviewMode
@@ -58,6 +59,8 @@ data class TranslatorUiState(
     val translationStatus: TranslationStatus = TranslationStatus.Idle,
     val logs: List<ProcessLogEntry> = emptyList(),
     val exportedPdfFile: File? = null,
+    // Kuota token gratis
+    val remainingTokens: Int = UserAccountRepository.INITIAL_FREE_TOKENS,
     // Scanner state
     val isScannerOpen: Boolean = false,
     val scannerPages: List<ScannedPageItem> = emptyList(),
@@ -72,6 +75,7 @@ data class TranslatorUiState(
 class TranslatorViewModel(application: Application) : AndroidViewModel(application) {
 
     private val repository = GeminiPdfTranslatorRepository()
+    private val userAccountRepository = UserAccountRepository(application.applicationContext)
     private val appContext = application.applicationContext
 
     private val _uiState = MutableStateFlow(TranslatorUiState())
@@ -83,6 +87,39 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
     private var activeTranslationJob: Job? = null
     private var activeLoadJob: Job? = null
     private var activePageJob: Job? = null
+
+    init {
+        syncUserQuota()
+    }
+
+    /**
+     * Sinkronisasi & reset kuota harian otomatis saat ViewModel dimuat atau setelah login.
+     */
+    fun syncUserQuota() {
+        viewModelScope.launch {
+            userAccountRepository.checkAndResetDailyQuota().onSuccess { balance ->
+                _uiState.update { it.copy(remainingTokens = balance) }
+            }
+        }
+    }
+
+    /**
+     * Pembungkus pengecekan saldo kuota sebelum memproses foto scanner atau halaman PDF.
+     */
+    private suspend fun verifyQuotaBeforeProcessing(requiredTokens: Int): Boolean {
+        val cost = requiredTokens.coerceAtLeast(1)
+        val latestBalance = userAccountRepository.checkAndResetDailyQuota()
+            .getOrDefault(_uiState.value.remainingTokens)
+
+        _uiState.update { it.copy(remainingTokens = latestBalance) }
+
+        if (latestBalance < cost) {
+            val msg = "Kuota token gratis tidak mencukupi (Sisa: $latestBalance, Dibutuhkan: $cost). Silakan coba lagi besok."
+            _uiState.update { it.copy(userMessage = msg) }
+            return false
+        }
+        return true
+    }
 
     fun consumeUserMessage() {
         _uiState.update { it.copy(userMessage = null) }
@@ -307,11 +344,29 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
 
         activeTranslationJob?.cancel()
         activeTranslationJob = viewModelScope.launch {
+            // 1. Cek dan potong kuota token gratis terlebih dahulu sebelum memanggil repository penerjemah
+            val tokenCost = doc.pageCount.coerceAtLeast(1)
+            val quotaResult = userAccountRepository.consumeTokens(cost = tokenCost)
+            if (quotaResult.isFailure) {
+                val quotaMsg = quotaResult.exceptionOrNull()?.message
+                    ?: "Kuota token gratis Anda habis. Kuota akan terisi ulang besok."
+                appendLog("Kuota tidak mencukupi: $quotaMsg", LogLevel.ERROR)
+                _uiState.update {
+                    it.copy(
+                        translationStatus = TranslationStatus.Error(quotaMsg),
+                        userMessage = quotaMsg
+                    )
+                }
+                return@launch
+            }
+
+            val updatedTokens = quotaResult.getOrDefault(snapshot.remainingTokens)
             translatedBitmapCache.clear()
             val accumulatedNouns = linkedSetOf<String>()
 
             _uiState.update {
                 it.copy(
+                    remainingTokens = updatedTokens,
                     translatedPageBitmap = null,
                     translatedPageCount = 0,
                     preservedNouns = emptyList(),
@@ -320,7 +375,7 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
                     logs = listOf(
                         ProcessLogEntry(
                             id = UUID.randomUUID().toString(),
-                            message = "Memulai terjemahan presisi tata letak ke ${snapshot.targetLanguage}...",
+                            message = "Memulai terjemahan presisi tata letak ke ${snapshot.targetLanguage} (-$tokenCost token, sisa: $updatedTokens)...",
                             level = LogLevel.ACCENT
                         )
                     ),
@@ -411,7 +466,7 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
                         exportedPdfFile = exportedFile,
                         translatedPageBitmap = translatedBitmapCache[state.currentPageIndex],
                         translationStatus = TranslationStatus.Completed(exportedFile),
-                        userMessage = "Terjemahan selesai (${doc.pageCount} halaman)."
+                        userMessage = "Terjemahan selesai (${doc.pageCount} halaman). Sisa kuota: ${state.remainingTokens} token."
                     )
                 }
             } catch (e: TimeoutCancellationException) {
@@ -487,6 +542,11 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
 
     fun captureAndAutoTranslate(rawBitmap: Bitmap) {
         viewModelScope.launch {
+            // Cek kuota token sebelum memproses foto hasil kamera scanner
+            if (!verifyQuotaBeforeProcessing(requiredTokens = 1)) {
+                return@launch
+            }
+
             _uiState.update {
                 it.copy(
                     isProcessingScanCapture = true,
@@ -539,6 +599,11 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
     fun importGalleryImagesAndAutoTranslate(uris: List<Uri>) {
         if (uris.isEmpty()) return
         viewModelScope.launch {
+            // Cek kuota token sesuai jumlah foto galeri yang akan diterjemahkan
+            if (!verifyQuotaBeforeProcessing(requiredTokens = uris.size)) {
+                return@launch
+            }
+
             _uiState.update {
                 it.copy(
                     isProcessingScanCapture = true,
@@ -856,6 +921,11 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
         if (pages.isEmpty()) return
 
         viewModelScope.launch {
+            // Jika langsung diterjemahkan, pastikan kuota token mencukupi sebelum menyusun & menerjemahkan
+            if (autoTranslate && !verifyQuotaBeforeProcessing(requiredTokens = pages.size)) {
+                return@launch
+            }
+
             _uiState.update { it.copy(isCompilingScanPdf = true) }
             try {
                 val bitmaps = pages.map { it.processedBitmap }
@@ -926,3 +996,10 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
         clearPageCaches()
     }
 }
+```[cite: 7]
+
+### Ringkasan Alur Proteksi Kuota yang Disisipkan
+* **`verifyQuotaBeforeProcessing(requiredTokens)`:** Mengecek saldo terbaru di Firestore (sekaligus menjalankan *reset* harian jika berganti tanggal) sebelum foto hasil kamera (`captureAndAutoTranslate`), foto galeri (`importGalleryImagesAndAutoTranslate`), maupun tumpukan hasil scan (`compileScannedPagesToPdf`) dikompilasi dan dikirim ke AI[cite: 7].
+* **`translateDocument()`:** Melakukan pemotongan atomik `consumeTokens(cost = doc.pageCount)` tepat sebelum memanggil `repository.translatePage(...)`, sehingga proses terjemahan langsung dibatalkan dengan pesan jelas apabila saldo token tidak mencukupi[cite: 7].
+
+Silakan unggah **`AccountViewModel.kt`** atau **`StudioHeroBanner.kt`** jika Anda ingin menyisipkan sinkronisasi kuota saat login dan tampilan *badge* sisa token di bilah atas aplikasi.
