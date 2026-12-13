@@ -74,6 +74,20 @@ class AccountViewModel(
             initialValue = AccountUiState.Loading
         )
 
+    // StateFlow sisa token gratis yang tersinkronisasi real-time dengan profil akun
+    val freeTokens: StateFlow<Int> = accountState
+        .map { state ->
+            when (state) {
+                is AccountUiState.Ready -> state.account.freeTokens
+                else -> UserAccountRepository.INITIAL_FREE_TOKENS
+            }
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = UserAccountRepository.INITIAL_FREE_TOKENS
+        )
+
     private val _isSaving = MutableStateFlow(false)
     val isSaving: StateFlow<Boolean> = _isSaving.asStateFlow()
 
@@ -83,8 +97,46 @@ class AccountViewModel(
     private val _actionSuccess = MutableStateFlow<String?>(null)
     val actionSuccess: StateFlow<String?> = _actionSuccess.asStateFlow()
 
+    init {
+        refreshDailyQuota()
+    }
+
+    /**
+     * Mengecek pergantian hari dan mengisi ulang kuota harian (minimal 5 token)
+     * saat akun pertama kali dimuat atau selesai login.
+     */
+    fun refreshDailyQuota() {
+        viewModelScope.launch {
+            repository.checkAndResetDailyQuota()
+        }
+    }
+
+    /**
+     * Pembungkus pengecekan & pemotongan kuota token sebelum menjalankan proses
+     * terjemahan PDF maupun foto scanner.
+     */
+    fun executeWithQuotaCheck(
+        pageOrImageCount: Int = 1,
+        onQuotaInsufficient: (String) -> Unit,
+        onProceedTranslation: () -> Unit
+    ) {
+        viewModelScope.launch {
+            val cost = pageOrImageCount.coerceAtLeast(1)
+            val result = repository.consumeTokens(cost = cost)
+            result.onSuccess {
+                onProceedTranslation()
+            }.onFailure { error ->
+                val message = error.message
+                    ?: "Kuota token gratis Anda telah habis. Kuota akan terisi ulang besok."
+                _actionError.value = message
+                onQuotaInsufficient(message)
+            }
+        }
+    }
+
     fun retryLoad() {
         retryTrigger.value += 1
+        refreshDailyQuota()
     }
 
     fun clearFeedback() {
@@ -112,6 +164,7 @@ class AccountViewModel(
             )
             _isSaving.value = false
             result.onSuccess {
+                refreshDailyQuota()
                 _actionSuccess.value = "Registrasi akun Google Mail berhasil disimpan!"
             }.onFailure { error ->
                 _actionError.value = error.localizedMessage ?: "Gagal menyimpan registrasi akun."
@@ -147,3 +200,6 @@ class AccountViewModel(
         }
     }
 }
+```[cite: 8]
+
+Silakan unggah **`StudioHeroBanner.kt`** atau **`MainActivity.kt`** berikutnya jika Anda ingin saya menyisipkan komponen tampilan indikator sisa token (`TokenQuotaBadge`) langsung ke antarmuka layar utama.
