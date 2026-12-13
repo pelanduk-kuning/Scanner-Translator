@@ -17,6 +17,9 @@ data class UserAccount(
     val preferredTargetLanguage: String = "Indonesian",
     val registrationCompleted: Boolean = false,
     val photoUrl: String? = null,
+    val freeTokens: Int = 10,
+    val dailyQuotaLimit: Int = 5,
+    val lastQuotaResetDate: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
