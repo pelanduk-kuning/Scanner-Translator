@@ -24,6 +24,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.BookmarkAdded
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Close
@@ -73,6 +74,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.UserAccountRepository
 import com.example.model.LanguageOption
 import com.example.model.LoadedPdfDocument
 import com.example.model.LogLevel
@@ -665,9 +667,12 @@ fun PreservationRulesCard(
     onPreserveNounsChange: (Boolean) -> Unit,
     onPreserveLayoutChange: (Boolean) -> Unit,
     onPreserveTypographyChange: (Boolean) -> Unit,
-    onTranslateClick: () -> Unit
+    onTranslateClick: () -> Unit,
+    remainingTokens: Int = UserAccountRepository.INITIAL_FREE_TOKENS,
+    requiredTokens: Int = 1
 ) {
     val isDark = isSystemInDarkTheme()
+    val hasEnoughTokens = remainingTokens >= requiredTokens.coerceAtLeast(1)
 
     Card(
         shape = MaterialTheme.shapes.large,
@@ -691,7 +696,13 @@ fun PreservationRulesCard(
                 StudioSectionHeader(
                     stepNumber = "3",
                     title = "Presisi Tata Letak & Tipografi",
-                    accentGradient = listOf(StudioCoral, StudioAmberBright)
+                    accentGradient = listOf(StudioCoral, StudioAmberBright),
+                    trailing = {
+                        TokenQuotaBadge(
+                            remainingTokens = remainingTokens,
+                            modifier = Modifier.testTag("step3_token_quota_badge")
+                        )
+                    }
                 )
 
                 RuleToggleRow(
@@ -725,8 +736,55 @@ fun PreservationRulesCard(
                     testTag = "toggle_preserve_typo"
                 )
 
+                // Status ringkasan kuota pemakaian sebelum eksekusi
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = if (hasEnoughTokens) {
+                        if (isDark) StudioEmerald.copy(alpha = 0.14f) else StudioEmeraldContainer.copy(alpha = 0.45f)
+                    } else {
+                        MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f)
+                    },
+                    border = BorderStroke(
+                        1.dp,
+                        if (hasEnoughTokens) StudioEmerald.copy(alpha = 0.35f)
+                        else MaterialTheme.colorScheme.error.copy(alpha = 0.4f)
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (hasEnoughTokens) Icons.Default.Bolt else Icons.Default.ErrorOutline,
+                            contentDescription = null,
+                            tint = if (hasEnoughTokens) {
+                                if (isDark) StudioEmeraldLight else StudioEmerald
+                            } else {
+                                MaterialTheme.colorScheme.error
+                            },
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = if (hasEnoughTokens) {
+                                "Biaya terjemahan: ${requiredTokens.coerceAtLeast(1)} token • Sisa kuota Anda: $remainingTokens token gratis."
+                            } else {
+                                "Kuota tidak cukup (butuh ${requiredTokens.coerceAtLeast(1)} token, sisa $remainingTokens). Isi ulang otomatis besok."
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Medium,
+                            color = if (hasEnoughTokens) {
+                                MaterialTheme.colorScheme.onSurface
+                            } else {
+                                MaterialTheme.colorScheme.onErrorContainer
+                            }
+                        )
+                    }
+                }
+
                 // Vibrant Gradient Primary Translate CTA
-                val ctaEnabled = canTranslate && !isTranslating
+                val ctaEnabled = canTranslate && !isTranslating && hasEnoughTokens
                 val ctaBrush = if (ctaEnabled) {
                     Brush.horizontalGradient(listOf(StudioIndigo, StudioViolet, StudioTeal))
                 } else {
@@ -776,7 +834,11 @@ fun PreservationRulesCard(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = "Terjemahkan Dokumen Sekarang",
+                                text = if (!hasEnoughTokens && canTranslate) {
+                                    "Kuota Token Gratis Habis"
+                                } else {
+                                    "Terjemahkan Dokumen Sekarang"
+                                },
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold,
                                 color = if (ctaEnabled) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
