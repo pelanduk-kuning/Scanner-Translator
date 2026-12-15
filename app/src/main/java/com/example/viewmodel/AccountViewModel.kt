@@ -200,6 +200,3 @@ class AccountViewModel(
         }
     }
 }
-```[cite: 8]
-
-Silakan unggah **`StudioHeroBanner.kt`** atau **`MainActivity.kt`** berikutnya jika Anda ingin saya menyisipkan komponen tampilan indikator sisa token (`TokenQuotaBadge`) langsung ke antarmuka layar utama.
