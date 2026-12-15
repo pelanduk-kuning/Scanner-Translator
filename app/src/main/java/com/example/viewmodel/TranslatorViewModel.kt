@@ -996,10 +996,3 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
         clearPageCaches()
     }
 }
-```[cite: 7]
-
-### Ringkasan Alur Proteksi Kuota yang Disisipkan
-* **`verifyQuotaBeforeProcessing(requiredTokens)`:** Mengecek saldo terbaru di Firestore (sekaligus menjalankan *reset* harian jika berganti tanggal) sebelum foto hasil kamera (`captureAndAutoTranslate`), foto galeri (`importGalleryImagesAndAutoTranslate`), maupun tumpukan hasil scan (`compileScannedPagesToPdf`) dikompilasi dan dikirim ke AI[cite: 7].
-* **`translateDocument()`:** Melakukan pemotongan atomik `consumeTokens(cost = doc.pageCount)` tepat sebelum memanggil `repository.translatePage(...)`, sehingga proses terjemahan langsung dibatalkan dengan pesan jelas apabila saldo token tidak mencukupi[cite: 7].
-
-Silakan unggah **`AccountViewModel.kt`** atau **`StudioHeroBanner.kt`** jika Anda ingin menyisipkan sinkronisasi kuota saat login dan tampilan *badge* sisa token di bilah atas aplikasi.
