@@ -119,7 +119,8 @@ dependencies {
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)
 
-  // Google ML Kit On-Device Translation & Language ID
+  // Google ML Kit On-Device Translation, Language ID & Text Recognition (OCR)
+  implementation("com.google.mlkit:text-recognition:16.0.1")
   implementation("com.google.mlkit:translate:17.0.3")
   implementation("com.google.mlkit:language-id:17.0.6")
   implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.8.1")
