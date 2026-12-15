@@ -3,49 +3,33 @@ name: Build Android APK
 on:
   push:
     branches: [ main, master ]
-  workflow_dispatch: # Memungkinkan Anda menjalankan build secara manual kapan saja
+  workflow_dispatch: # Memungkinkan Anda menjalankan build secara manual lewat tombol di HP
 
 jobs:
   build:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout kode repositori
-        uses: actions/checkout@v7
+      - name: 1. Ambil Kode Proyek (Checkout)
+        uses: actions/checkout@v4
 
-      - name: Setup JDK 21
-        uses: actions/setup-java@v6
+      - name: 2. Siapkan Java JDK 17
+        uses: actions/setup-java@v4
         with:
-          java-version: '21'
+          java-version: '17'
           distribution: 'temurin'
-          cache: 'gradle' # Mempercepat build berikutnya dengan menyimpan cache dependensi
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v4
+      - name: 3. Aktifkan Cache Gradle (Mempercepat Build)
+        uses: gradle/actions/setup-gradle@v4
 
-      - name: Suntikkan file google-services.json dan local.properties
-        env:
-          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
-          LOCAL_PROPERTIES: ${{ secrets.LOCAL_PROPERTIES }}
-        run: |
-          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
-            echo "$GOOGLE_SERVICES_JSON" | base64 -d > app/google-services.json
-          fi
-          if [ -n "$LOCAL_PROPERTIES" ]; then
-            echo "$LOCAL_PROPERTIES" > local.properties
-          fi
-
-      - name: Beri izin eksekusi gradlew
+      - name: 4. Beri Izin Eksekusi pada gradlew
         run: chmod +x gradlew
 
-      - name: Build Debug APK
+      - name: 5. Build Debug APK
         run: ./gradlew assembleDebug
 
-      - name: Upload hasil APK
-        uses: actions/upload-artifact@v7
+      - name: 6. Unggah File APK Hasil Build
+        uses: actions/upload-artifact@v4
         with:
-          name: app-debug
-          path: app/build/outputs/apk/debug/*.apk
-
-          name: app-debug
+          name: aplikasi-android-debug
           path: app/build/outputs/apk/debug/*.apk
