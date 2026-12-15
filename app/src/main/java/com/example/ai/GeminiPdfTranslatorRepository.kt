@@ -1,139 +1,93 @@
 package com.example.ai
 
 import android.graphics.Bitmap
+import android.graphics.Rect
 import android.util.Log
 import com.example.model.PageTranslationResult
 import com.example.model.TextAlignStyle
 import com.example.model.TextFontStyle
 import com.example.model.TranslatedTextBlock
-import com.google.firebase.Firebase
-import com.google.firebase.ai.GenerativeModel
-import com.google.firebase.ai.ai
-import com.google.firebase.ai.type.QuotaExceededException
-import com.google.firebase.ai.type.RequestTimeoutException
-import com.google.firebase.ai.type.Schema
-import com.google.firebase.ai.type.ServerException
-import com.google.firebase.ai.type.ThinkingLevel
-import com.google.firebase.ai.type.content
-import com.google.firebase.ai.type.generationConfig
-import com.google.firebase.ai.type.thinkingConfig
+import com.google.mlkit.common.model.DownloadConditions
+import com.google.mlkit.nl.languageid.LanguageIdentification
+import com.google.mlkit.nl.translate.TranslateLanguage
+import com.google.mlkit.nl.translate.Translation
+import com.google.mlkit.nl.translate.Translator
+import com.google.mlkit.nl.translate.TranslatorOptions
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.Text
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.withTimeout
-import org.json.JSONObject
+import kotlinx.coroutines.tasks.await
+import java.util.Locale
 
-private const val TAG = "GeminiPdfTranslator"
-private const val PRIMARY_TIMEOUT_MS = 25_000L
-private const val FALLBACK_TIMEOUT_MS = 35_000L
-
-private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
-private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
-private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
-    "unavailable",
-    "overloaded",
-    "high demand",
-    "resource exhausted",
-    "resource_exhausted",
-    "quota",
-    "rate limit",
-    "too many requests",
-    "deadline exceeded"
-)
+private const val TAG = "MlKitPdfTranslator"
 
 class GeminiPdfTranslatorRepository {
 
-    private val blockSchema = Schema.obj(
-        properties = mapOf(
-            "originalText" to Schema.string(description = "Source text in this line or table cell"),
-            "translatedText" to Schema.string(description = "Translated text preserving layout length and proper nouns"),
-            "box2d" to Schema.array(
-                items = Schema.integer(),
-                description = "Bounding box [yMin, xMin, yMax, xMax] normalized to 0..1000"
-            ),
-            "fontStyle" to Schema.enumeration(
-                values = listOf("sans", "serif", "mono"),
-                description = "Visual font family category"
-            ),
-            "isBold" to Schema.boolean(description = "True if text is bold/heavy weight"),
-            "isItalic" to Schema.boolean(description = "True if text is italic/oblique"),
-            "alignment" to Schema.enumeration(
-                values = listOf("left", "center", "right"),
-                description = "Horizontal text alignment in its cell or column"
-            )
-        )
-    )
+    private var translator: Translator? = null
+    private var activeSourceLang: String? = null
+    private var activeTargetLang: String? = null
 
-    private val pageTranslationSchema = Schema.obj(
-        properties = mapOf(
-            "detectedLanguage" to Schema.string(description = "Detected primary language on the page"),
-            "preservedNouns" to Schema.array(
-                items = Schema.string(),
-                description = "Proper nouns, company/people names, places, and technical standards kept in original language"
-            ),
-            "blocks" to Schema.array(
-                items = blockSchema,
-                description = "All text regions, headings, paragraphs, chart labels, and individual table cells"
-            )
-        )
-    )
+    private val textRecognizer by lazy {
+        TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+    }
 
-    private fun buildGenerationConfig(level: ThinkingLevel) = generationConfig {
-        responseMimeType = "application/json"
-        responseSchema = pageTranslationSchema
-        maxOutputTokens = 8192
-        thinkingConfig = thinkingConfig {
-            thinkingLevel = level
+    private fun mapToMlKitLanguageCode(codeOrName: String): String {
+        val cleaned = codeOrName.trim().lowercase(Locale.ROOT)
+        return when {
+            cleaned in listOf("id", "ind", "indonesia", "indonesian") -> TranslateLanguage.INDONESIAN
+            cleaned in listOf("en", "eng", "inggris", "english") -> TranslateLanguage.ENGLISH
+            cleaned in listOf("ja", "jpn", "jepang", "japanese") -> TranslateLanguage.JAPANESE
+            cleaned in listOf("zh", "chi", "mandarin", "chinese") -> TranslateLanguage.CHINESE
+            cleaned in listOf("ko", "kor", "korea", "korean") -> TranslateLanguage.KOREAN
+            cleaned in listOf("de", "deu", "jerman", "german") -> TranslateLanguage.GERMAN
+            cleaned in listOf("fr", "fra", "prancis", "french") -> TranslateLanguage.FRENCH
+            cleaned in listOf("ar", "ara", "arab", "arabic") -> TranslateLanguage.ARABIC
+            cleaned in listOf("es", "spa", "spanyol", "spanish") -> TranslateLanguage.SPANISH
+            cleaned in listOf("ru", "rus", "rusia", "russian") -> TranslateLanguage.RUSSIAN
+            cleaned in listOf("nl", "nld", "belanda", "dutch") -> TranslateLanguage.DUTCH
+            else -> TranslateLanguage.fromLanguageTag(cleaned) ?: TranslateLanguage.ENGLISH
         }
     }
 
-    private val primaryModel: GenerativeModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = "gemini-4-hydrogen",
-            generationConfig = buildGenerationConfig(ThinkingLevel.LOW)
-        )
-    }
-
-    private val fallbackModel: GenerativeModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = "gemini-3.5-flash-lite",
-            generationConfig = buildGenerationConfig(ThinkingLevel.MINIMAL)
-        )
-    }
-
-    private fun isTransientAiFailure(e: Exception): Boolean {
-        if (e is RequestTimeoutException || e is QuotaExceededException) {
-            return true
-        }
-        if (e is ServerException) {
-            val message = e.message.orEmpty().lowercase()
-            if ("app check" in message || NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message)) {
-                return false
+    private suspend fun detectSourceLanguage(sampleText: String): String {
+        if (sampleText.isBlank()) return TranslateLanguage.ENGLISH
+        return try {
+            val identifier = LanguageIdentification.getClient()
+            val detectedTag = identifier.identifyLanguage(sampleText.take(600)).await()
+            identifier.close()
+            if (detectedTag == "und") {
+                TranslateLanguage.ENGLISH
+            } else {
+                TranslateLanguage.fromLanguageTag(detectedTag) ?: TranslateLanguage.ENGLISH
             }
-            return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message) ||
-                TRANSIENT_SERVER_ERROR_PHRASES.any { phrase -> phrase in message }
-        }
-        return false
-    }
-
-    private suspend fun <T> runWithFallback(
-        block: suspend (GenerativeModel) -> T
-    ): T {
-        try {
-            return withTimeout(PRIMARY_TIMEOUT_MS) { block(primaryModel) }
-        } catch (e: TimeoutCancellationException) {
-            currentCoroutineContext().ensureActive()
-            Log.w(TAG, "Primary model timed out after ${PRIMARY_TIMEOUT_MS}ms; failing over", e)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            if (!isTransientAiFailure(e)) {
-                throw e
-            }
-            Log.w(TAG, "Primary model hit transient error; failing over", e)
+            Log.w(TAG, "Language identification fallback to English", e)
+            TranslateLanguage.ENGLISH
         }
-        return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallbackModel) }
+    }
+
+    private suspend fun getOrCreateTranslator(sourceCode: String, targetCode: String): Translator {
+        if (translator == null || activeSourceLang != sourceCode || activeTargetLang != targetCode) {
+            translator?.close()
+            val options = TranslatorOptions.Builder()
+                .setSourceLanguage(sourceCode)
+                .setTargetLanguage(targetCode)
+                .build()
+            val newClient = Translation.getClient(options)
+            val conditions = DownloadConditions.Builder().build()
+            newClient.downloadModelIfNeeded(conditions).await()
+
+            translator = newClient
+            activeSourceLang = sourceCode
+            activeTargetLang = targetCode
+        }
+        return translator!!
     }
 
     suspend fun translatePage(
@@ -146,144 +100,206 @@ class GeminiPdfTranslatorRepository {
         preserveLayout: Boolean,
         preserveTypography: Boolean
     ): PageTranslationResult {
-        val glossaryInstruction = if (customGlossary.isNotBlank()) {
-            "User-specified glossary / terms to NEVER translate (keep exact spelling): $customGlossary."
+        currentCoroutineContext().ensureActive()
+
+        val imgWidth = pageBitmap.width.coerceAtLeast(1).toFloat()
+        val imgHeight = pageBitmap.height.coerceAtLeast(1).toFloat()
+
+        // 1. Ekstrak blok & baris teks beserta koordinatnya menggunakan ML Kit OCR On-Device
+        val inputImage = InputImage.fromBitmap(pageBitmap, 0)
+        val visionText = textRecognizer.process(inputImage).await()
+
+        val rawElements = extractTextElements(visionText, preserveLayout)
+        if (rawElements.isEmpty()) {
+            return PageTranslationResult(
+                pageIndex = pageIndex,
+                blocks = emptyList(),
+                preservedNouns = emptyList()
+            )
+        }
+
+        // 2. Tentukan bahasa sumber & target untuk ML Kit Translation
+        val combinedSample = rawElements.take(15).joinToString(" ") { it.text }
+        val resolvedSource = if (sourceLang.equals("auto", ignoreCase = true) || sourceLang.isBlank()) {
+            detectSourceLanguage(combinedSample)
         } else {
-            "No custom glossary supplied; auto-detect all proper nouns."
+            mapToMlKitLanguageCode(sourceLang)
         }
+        val resolvedTarget = mapToMlKitLanguageCode(targetLang)
 
-        val nounRule = if (preserveNouns) {
-            "STRICT PROPER NOUN RULE: Detect and keep all proper nouns (people names, company/organization names, city/country names if branded/official, product names, software/system names, ISO/standard codes, emails, URLs) in their exact original language inside translatedText, and list them in preservedNouns."
+        val sameLanguage = resolvedSource == resolvedTarget
+        val mlKitClient = if (!sameLanguage) {
+            getOrCreateTranslator(resolvedSource, resolvedTarget)
         } else {
-            "Proper nouns may be localized naturally unless listed in the user glossary."
+            null
         }
 
-        val layoutRule = if (preserveLayout) {
-            "LAYOUT LOCK RULE: Keep each table cell, column line, chart label, and heading as its own separate block with tight accurate [yMin, xMin, yMax, xMax] coordinates (0..1000) so text never crosses table borders. Keep translatedText concise enough to fit cleanly inside the box."
-        } else {
-            "Group logical paragraphs cleanly with accurate [yMin, xMin, yMax, xMax] coordinates (0..1000)."
-        }
+        // 3. Siapkan daftar istilah yang tidak boleh diterjemahkan (glosarium + proper nouns)
+        val userGlossaryTerms = customGlossary
+            .split(",", "\n", ";")
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
 
-        val typoRule = if (preserveTypography) {
-            "TYPOGRAPHY RULE: Accurately classify fontStyle ('sans', 'serif', or 'mono'), isBold, isItalic, and alignment ('left', 'center', 'right') for every block."
-        } else {
-            "Classify fontStyle, isBold, isItalic, and alignment normally."
-        }
+        val detectedPreservedNouns = linkedSetOf<String>()
+        val translatedBlocks = mutableListOf<TranslatedTextBlock>()
 
-        val promptText = """
-            You are a precision document layout translator. Analyze this PDF page image (page ${pageIndex + 1}).
-            Source language setting: $sourceLang.
-            Target language: $targetLang.
-            $glossaryInstruction
-            $nounRule
-            $layoutRule
-            $typoRule
-            Return every readable text block, title, subtitle, chart/diagram label, footer, and individual table cell on the page with accurate normalized 0..1000 bounding boxes [yMin, xMin, yMax, xMax].
-            Do not skip short table headers or cells. Translate accurately and naturally into $targetLang.
-        """.trimIndent()
+        // 4. Terjemahkan setiap blok secara lokal di perangkat
+        for (element in rawElements) {
+            currentCoroutineContext().ensureActive()
+            val originalText = element.text.trim()
+            if (originalText.isEmpty()) continue
 
-        // Ensure payload image stays lightweight (< 20MB, ~1024px wide is ideal)
-        val inputBitmap = if (pageBitmap.width > 1100) {
-            val aspect = pageBitmap.height.toFloat() / pageBitmap.width.toFloat()
-            Bitmap.createScaledBitmap(pageBitmap, 1100, (1100 * aspect).toInt().coerceAtLeast(1), true)
-        } else {
-            pageBitmap
-        }
-
-        val jsonString = try {
-            val inputContent = content {
-                image(inputBitmap)
-                text(promptText)
-            }
-
-            runWithFallback { model ->
-                val buffer = StringBuilder()
-                model.generateContentStream(inputContent).collect { chunk ->
-                    currentCoroutineContext().ensureActive()
-                    val delta = chunk.text
-                    if (!delta.isNullOrEmpty()) {
-                        buffer.append(delta)
-                    }
-                }
-                buffer.toString()
-            }
-        } finally {
-            if (inputBitmap !== pageBitmap && !inputBitmap.isRecycled) {
-                inputBitmap.recycle()
-            }
-        }
-
-        if (jsonString.isBlank()) {
-            throw IllegalStateException("Gemini AI mengembalikan respons kosong untuk halaman ${pageIndex + 1}.")
-        }
-
-        return parsePageTranslationJson(pageIndex, jsonString.trim())
-    }
-
-    private fun parsePageTranslationJson(pageIndex: Int, jsonString: String): PageTranslationResult {
-        val root = JSONObject(jsonString)
-
-        val nounsJson = root.optJSONArray("preservedNouns")
-        val nouns = mutableListOf<String>()
-        if (nounsJson != null) {
-            for (i in 0 until nounsJson.length()) {
-                val noun = nounsJson.optString(i).trim()
-                if (noun.isNotEmpty() && noun !in nouns) {
-                    nouns += noun
+            val protectedTerms = linkedSetOf<String>()
+            userGlossaryTerms.forEach { term ->
+                if (originalText.contains(term, ignoreCase = true)) {
+                    protectedTerms.add(term)
                 }
             }
-        }
-
-        val blocksJson = root.optJSONArray("blocks")
-        val blocks = mutableListOf<TranslatedTextBlock>()
-        if (blocksJson != null) {
-            for (i in 0 until blocksJson.length()) {
-                val item = blocksJson.optJSONObject(i) ?: continue
-                val orig = item.optString("originalText").trim()
-                val trans = item.optString("translatedText").trim()
-                val box = item.optJSONArray("box2d") ?: continue
-                if (box.length() < 4 || trans.isEmpty()) continue
-
-                val rawY0 = box.optDouble(0, 0.0).toFloat().coerceIn(0f, 1000f)
-                val rawX0 = box.optDouble(1, 0.0).toFloat().coerceIn(0f, 1000f)
-                val rawY1 = box.optDouble(2, rawY0 + 20.0).toFloat().coerceIn(0f, 1000f)
-                val rawX1 = box.optDouble(3, rawX0 + 40.0).toFloat().coerceIn(0f, 1000f)
-
-                val yMin = minOf(rawY0, rawY1).coerceIn(0f, 999f)
-                val xMin = minOf(rawX0, rawX1).coerceIn(0f, 999f)
-                val yMax = maxOf(rawY0, rawY1).coerceIn(yMin + 1f, 1000f)
-                val xMax = maxOf(rawX0, rawX1).coerceIn(xMin + 1f, 1000f)
-
-                val fontStyle = when (item.optString("fontStyle").lowercase()) {
-                    "serif" -> TextFontStyle.SERIF
-                    "mono" -> TextFontStyle.MONO
-                    else -> TextFontStyle.SANS
+            if (preserveNouns) {
+                extractProperNouns(originalText).forEach { noun ->
+                    protectedTerms.add(noun)
                 }
-                val alignStyle = when (item.optString("alignment").lowercase()) {
-                    "center" -> TextAlignStyle.CENTER
-                    "right" -> TextAlignStyle.RIGHT
-                    else -> TextAlignStyle.LEFT
-                }
+            }
 
-                blocks += TranslatedTextBlock(
-                    originalText = orig,
-                    translatedText = trans,
-                    yMin = yMin,
-                    xMin = xMin,
-                    yMax = yMax,
-                    xMax = xMax,
-                    fontStyle = fontStyle,
-                    isBold = item.optBoolean("isBold", false),
-                    isItalic = item.optBoolean("isItalic", false),
-                    alignment = alignStyle
+            val translatedText = if (sameLanguage || mlKitClient == null) {
+                originalText
+            } else {
+                translateWithProtectedTerms(
+                    client = mlKitClient,
+                    text = originalText,
+                    protectedTerms = protectedTerms.toList()
                 )
             }
+
+            protectedTerms.forEach { detectedPreservedNouns.add(it) }
+
+            val box = element.boundingBox
+            val rawY0 = ((box.top / imgHeight) * 1000f).coerceIn(0f, 999f)
+            val rawX0 = ((box.left / imgWidth) * 1000f).coerceIn(0f, 999f)
+            val rawY1 = ((box.bottom / imgHeight) * 1000f).coerceIn(rawY0 + 1f, 1000f)
+            val rawX1 = ((box.right / imgWidth) * 1000f).coerceIn(rawX0 + 1f, 1000f)
+
+            val lineHeight = (box.height() / element.lineCount.coerceAtLeast(1)).toFloat()
+            val isBoldGuess = preserveTypography && lineHeight > (imgHeight * 0.022f)
+            val alignmentGuess = if (preserveTypography) {
+                val centerX = (rawX0 + rawX1) / 2f
+                when {
+                    rawX0 > 180f && kotlin.math.abs(centerX - 500f) < 60f -> TextAlignStyle.CENTER
+                    rawX1 > 900f && rawX0 > 550f -> TextAlignStyle.RIGHT
+                    else -> TextAlignStyle.LEFT
+                }
+            } else {
+                TextAlignStyle.LEFT
+            }
+
+            translatedBlocks += TranslatedTextBlock(
+                originalText = originalText,
+                translatedText = translatedText.ifBlank { originalText },
+                yMin = rawY0,
+                xMin = rawX0,
+                yMax = rawY1,
+                xMax = rawX1,
+                fontStyle = TextFontStyle.SANS,
+                isBold = isBoldGuess,
+                isItalic = false,
+                alignment = alignmentGuess
+            )
         }
 
         return PageTranslationResult(
             pageIndex = pageIndex,
-            blocks = blocks,
-            preservedNouns = nouns
+            blocks = translatedBlocks,
+            preservedNouns = detectedPreservedNouns.toList()
         )
+    }
+
+    private data class OcrTextElement(
+        val text: String,
+        val boundingBox: Rect,
+        val lineCount: Int
+    )
+
+    private fun extractTextElements(visionText: Text, preserveLayout: Boolean): List<OcrTextElement> {
+        val result = mutableListOf<OcrTextElement>()
+        for (block in visionText.textBlocks) {
+            if (preserveLayout) {
+                // Pertahankan per baris agar sel tabel dan kolom tidak saling bertabrakan
+                for (line in block.lines) {
+                    val rect = line.boundingBox ?: continue
+                    val cleaned = line.text.trim()
+                    if (cleaned.isNotEmpty()) {
+                        result += OcrTextElement(
+                            text = cleaned,
+                            boundingBox = rect,
+                            lineCount = 1
+                        )
+                    }
+                }
+            } else {
+                val rect = block.boundingBox ?: continue
+                val cleaned = block.text.replace("\n", " ").trim()
+                if (cleaned.isNotEmpty()) {
+                    result += OcrTextElement(
+                        text = cleaned,
+                        boundingBox = rect,
+                        lineCount = block.lines.size.coerceAtLeast(1)
+                    )
+                }
+            }
+        }
+        return result
+    }
+
+    private fun extractProperNouns(text: String): List<String> {
+        // Deteksi kode standar/teknis (mis. ISO-9001, D85SSE-2, PT Harmoni...) & nama berawalan huruf kapital di tengah kalimat
+        val nouns = linkedSetOf<String>()
+        val codePattern = Regex("\\b[A-Z0-9]{2,}(?:[-/][A-Z0-9]+)+\\b")
+        codePattern.findAll(text).forEach { match ->
+            nouns.add(match.value)
+        }
+
+        val words = text.split(Regex("\\s+"))
+        for (i in 1 until words.size) {
+            val cleanWord = words[i].trim(',', '.', ';', ':', '(', ')', '"', '\'')
+            if (cleanWord.length >= 2 && cleanWord[0].isUpperCase() && cleanWord.any { it.isLowerCase() }) {
+                nouns.add(cleanWord)
+            }
+        }
+        return nouns.toList()
+    }
+
+    private suspend fun translateWithProtectedTerms(
+        client: Translator,
+        text: String,
+        protectedTerms: List<String>
+    ): String {
+        if (protectedTerms.isEmpty()) {
+            return client.translate(text).await()
+        }
+
+        var workingText = text
+        val tokenMap = mutableMapOf<String, String>()
+        protectedTerms
+            .sortedByDescending { it.length }
+            .forEachIndexed { index, term ->
+                val token = "ZXQ${index}QXZ"
+                val regex = Regex(Regex.escape(term), RegexOption.IGNORE_CASE)
+                if (regex.containsMatchIn(workingText)) {
+                    workingText = regex.replace(workingText, token)
+                    tokenMap[token] = term
+                }
+            }
+
+        var translated = client.translate(workingText).await()
+        tokenMap.forEach { (token, originalTerm) ->
+            translated = translated.replace(token, originalTerm, ignoreCase = true)
+        }
+        return translated
+    }
+
+    fun close() {
+        translator?.close()
+        translator = null
+        textRecognizer.close()
     }
 }
