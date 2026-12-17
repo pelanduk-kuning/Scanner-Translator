@@ -103,6 +103,9 @@ dependencies {
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)
 
+  // Untuk EncryptedSharedPreferences & MasterKey
+  implementation("androidx.security:security-crypto:1.1.0-alpha06")
+
   // Google ML Kit On-Device Translation, Language ID & Text Recognition (OCR)
   implementation("com.google.mlkit:text-recognition:16.0.1")
   implementation("com.google.mlkit:translate:17.0.3")
