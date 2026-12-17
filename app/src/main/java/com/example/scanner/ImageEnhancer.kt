@@ -3,6 +3,8 @@ package com.example.scanner
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.RectF
 import com.example.model.ScanFilterType
 import kotlin.math.max
 import kotlin.math.min
@@ -19,34 +21,37 @@ object ImageEnhancer {
         rotationDegrees: Int,
         filter: ScanFilterType
     ): Bitmap {
-        val maxDim = 1800f
-        val scale = min(1f, maxDim / max(raw.width, raw.height).toFloat())
-        val targetW = max(1, (raw.width * scale).roundToInt())
-        val targetH = max(1, (raw.height * scale).roundToInt())
-
-        val scaled = if (scale < 0.999f) {
-            Bitmap.createScaledBitmap(raw, targetW, targetH, true)
+        val softwareRaw = if (raw.config != Bitmap.Config.ARGB_8888) {
+            raw.copy(Bitmap.Config.ARGB_8888, false) ?: raw
         } else {
             raw
         }
 
-        val normalizedRot = ((rotationDegrees % 360) + 360) % 360
-        val rotated = if (normalizedRot != 0) {
-            val matrix = Matrix().apply { postRotate(normalizedRot.toFloat()) }
-            Bitmap.createBitmap(scaled, 0, 0, scaled.width, scaled.height, matrix, true)
+        val maxDim = 1800f
+        val scale = min(1f, maxDim / max(softwareRaw.width, softwareRaw.height).toFloat())
+        val targetW = max(1, (softwareRaw.width * scale).roundToInt())
+        val targetH = max(1, (softwareRaw.height * scale).roundToInt())
+
+        val scaled = if (scale < 0.999f) {
+            Bitmap.createScaledBitmap(softwareRaw, targetW, targetH, true)
         } else {
-            scaled.copy(Bitmap.Config.ARGB_8888, true)
+            softwareRaw
         }
 
-        if (scaled !== raw && scaled !== rotated) {
+        val normalizedRot = ((rotationDegrees % 360) + 360) % 360
+        val out = rotateIntoMutableArgb8888(scaled, normalizedRot)
+
+        if (scaled !== softwareRaw && scaled !== out && !scaled.isRecycled) {
             scaled.recycle()
+        }
+        if (softwareRaw !== raw && softwareRaw !== out && !softwareRaw.isRecycled) {
+            softwareRaw.recycle()
         }
 
         if (filter == ScanFilterType.ORIGINAL) {
-            return rotated
+            return out
         }
 
-        val out = if (rotated.isMutable) rotated else rotated.copy(Bitmap.Config.ARGB_8888, true)
         val width = out.width
         val height = out.height
         val pixels = IntArray(width * height)
@@ -80,5 +85,49 @@ object ImageEnhancer {
 
         out.setPixels(pixels, 0, width, 0, 0, width, height)
         return out
+    }
+
+    private fun rotateIntoMutableArgb8888(source: Bitmap, rotationDegrees: Int): Bitmap {
+        val srcW = max(1, source.width)
+        val srcH = max(1, source.height)
+        val matrix = Matrix()
+        val outW: Int
+        val outH: Int
+        when (rotationDegrees) {
+            0 -> {
+                outW = srcW
+                outH = srcH
+            }
+            90 -> {
+                outW = srcH
+                outH = srcW
+                matrix.postRotate(90f)
+                matrix.postTranslate(srcH.toFloat(), 0f)
+            }
+            180 -> {
+                outW = srcW
+                outH = srcH
+                matrix.postRotate(180f)
+                matrix.postTranslate(srcW.toFloat(), srcH.toFloat())
+            }
+            270 -> {
+                outW = srcH
+                outH = srcW
+                matrix.postRotate(270f)
+                matrix.postTranslate(0f, srcW.toFloat())
+            }
+            else -> {
+                matrix.postRotate(rotationDegrees.toFloat())
+                val bounds = RectF(0f, 0f, srcW.toFloat(), srcH.toFloat())
+                matrix.mapRect(bounds)
+                matrix.postTranslate(-bounds.left, -bounds.top)
+                outW = max(1, bounds.width().roundToInt())
+                outH = max(1, bounds.height().roundToInt())
+            }
+        }
+        val target = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        Canvas(target).drawBitmap(source, matrix, paint)
+        return target
     }
 }

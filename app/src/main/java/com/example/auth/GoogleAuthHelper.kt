@@ -136,6 +136,22 @@ suspend fun signOutGoogleAccount(context: Context) {
     }
 }
 
+/**
+ * Clears any auto-selected Credential Manager state and opens the interactive Google Sign-In
+ * account chooser so the user can seamlessly switch to or register another Google Mail account.
+ * Keeps the existing Firebase Auth session intact if the user cancels the account chooser.
+ */
+suspend fun switchGoogleAccountInteractive(context: Context): GoogleAuthOutcome {
+    val appContext = context.applicationContext
+    runCatching {
+        val credentialManager = CredentialManager.create(appContext)
+        credentialManager.clearCredentialState(ClearCredentialStateRequest())
+    }.onFailure { e ->
+        Log.w(AUTH_TAG, "Could not clear credential state before switching Google account", e)
+    }
+    return signInWithGoogleInteractive(context)
+}
+
 private suspend fun exchangeCredentialWithFirebase(credential: Credential) {
     if (credential is CustomCredential &&
         credential.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL

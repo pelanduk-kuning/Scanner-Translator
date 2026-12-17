@@ -2,7 +2,6 @@ package com.example.ui.components
 
 import android.graphics.Bitmap
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -32,10 +31,7 @@ import androidx.compose.material.icons.filled.BookmarkAdded
 import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Fullscreen
-import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.TableChart
-import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material.icons.filled.ZoomOut
@@ -59,12 +55,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -73,10 +66,8 @@ import androidx.compose.ui.unit.dp
 import com.example.model.LoadedPdfDocument
 import com.example.model.PreviewMode
 import com.example.model.TranslationStatus
-import com.example.ui.theme.StudioAmber
 import com.example.ui.theme.StudioEmerald
 import com.example.ui.theme.StudioIndigo
-import com.example.ui.theme.StudioSky
 import com.example.ui.theme.StudioTeal
 import com.example.ui.theme.StudioViolet
 import java.io.File
@@ -167,9 +158,7 @@ fun PreviewStudioPane(
                                     IconButton(
                                         onClick = onPrevPage,
                                         enabled = currentPageIndex > 0,
-                                        modifier = Modifier
-                                            .size(40.dp)
-                                            .testTag("prev_page_button")
+                                        modifier = Modifier.testTag("prev_page_button")
                                     ) {
                                         Icon(
                                             imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
@@ -184,9 +173,7 @@ fun PreviewStudioPane(
                                     IconButton(
                                         onClick = onNextPage,
                                         enabled = loadedDocument != null && currentPageIndex < totalPages - 1,
-                                        modifier = Modifier
-                                            .size(40.dp)
-                                            .testTag("next_page_button")
+                                        modifier = Modifier.testTag("next_page_button")
                                     ) {
                                         Icon(
                                             imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
@@ -204,8 +191,7 @@ fun PreviewStudioPane(
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     IconButton(
-                                        onClick = onZoomOut,
-                                        modifier = Modifier.size(40.dp)
+                                        onClick = onZoomOut
                                     ) {
                                         Icon(
                                             imageVector = Icons.Default.ZoomOut,
@@ -218,8 +204,7 @@ fun PreviewStudioPane(
                                         style = MaterialTheme.typography.labelSmall
                                     )
                                     IconButton(
-                                        onClick = onZoomIn,
-                                        modifier = Modifier.size(40.dp)
+                                        onClick = onZoomIn
                                     ) {
                                         Icon(
                                             imageVector = Icons.Default.ZoomIn,
@@ -339,7 +324,11 @@ fun PreviewStudioPane(
                 val viewportWidth = maxWidth
                 val isWideViewport = viewportWidth >= 600.dp
 
-                CheckerboardBackground(modifier = Modifier.fillMaxSize())
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
+                )
 
                 if (loadedDocument == null || originalBitmap == null) {
                     EmptyPreviewPlaceholder(
@@ -611,129 +600,16 @@ private fun EmptyPreviewPlaceholder(
         }
 
         Text(
-            text = "Pratinjau Dokumen Interaktif",
-            style = MaterialTheme.typography.titleLarge,
+            text = "Belum Ada Dokumen",
+            style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold,
             textAlign = TextAlign.Center
         )
         Text(
-            text = "Unggah PDF, pindai dengan kamera, atau muat contoh dokumen untuk membandingkan tata letak asli dan hasil terjemahan.",
-            style = MaterialTheme.typography.bodyMedium,
+            text = "Pilih PDF atau pindai dokumen di tab Beranda untuk melihat pratinjau asli dan hasil terjemahan di sini.",
+            style = MaterialTheme.typography.bodySmall,
             textAlign = TextAlign.Center,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            FeatureHighlightChip(
-                icon = Icons.Default.TableChart,
-                accentColor = StudioEmerald,
-                title = "Tabel Utuh",
-                subtitle = "Garis terjaga",
-                modifier = Modifier.weight(1f)
-            )
-            FeatureHighlightChip(
-                icon = Icons.Default.Image,
-                accentColor = StudioSky,
-                title = "Gambar Tetap",
-                subtitle = "Posisi akurat",
-                modifier = Modifier.weight(1f)
-            )
-            FeatureHighlightChip(
-                icon = Icons.Default.TextFields,
-                accentColor = StudioAmber,
-                title = "Tipografi",
-                subtitle = "Bold & Serif",
-                modifier = Modifier.weight(1f)
-            )
-        }
-
-        Button(
-            onClick = onLoadSamplePdf,
-            colors = ButtonDefaults.buttonColors(containerColor = StudioIndigo),
-            shape = MaterialTheme.shapes.medium,
-            modifier = Modifier.testTag("empty_load_sample_button")
-        ) {
-            Icon(
-                imageVector = Icons.Default.AutoAwesome,
-                contentDescription = null,
-                modifier = Modifier.size(16.dp)
-            )
-            Spacer(modifier = Modifier.width(6.dp))
-            Text("Gunakan Contoh PDF")
-        }
-    }
-}
-
-@Composable
-private fun FeatureHighlightChip(
-    icon: ImageVector,
-    accentColor: Color,
-    title: String,
-    subtitle: String,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.35f)),
-        modifier = modifier
-    ) {
-        Column(
-            modifier = Modifier.padding(10.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(30.dp)
-                    .clip(RoundedCornerShape(9.dp))
-                    .background(accentColor.copy(alpha = 0.16f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = accentColor,
-                    modifier = Modifier.size(17.dp)
-                )
-            }
-            Text(
-                text = title,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1
-            )
-        }
-    }
-}
-
-@Composable
-private fun CheckerboardBackground(modifier: Modifier = Modifier) {
-    val lightCell = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-    val altCell = MaterialTheme.colorScheme.surface.copy(alpha = 0.7f)
-    Canvas(modifier = modifier) {
-        val cellPx = 22.dp.toPx()
-        val cols = (size.width / cellPx).toInt() + 1
-        val rows = (size.height / cellPx).toInt() + 1
-        drawRect(color = altCell)
-        for (r in 0 until rows) {
-            for (c in 0 until cols) {
-                if ((r + c) % 2 == 0) {
-                    drawRect(
-                        color = lightCell,
-                        topLeft = Offset(c * cellPx, r * cellPx),
-                        size = Size(cellPx, cellPx)
-                    )
-                }
-            }
-        }
     }
 }

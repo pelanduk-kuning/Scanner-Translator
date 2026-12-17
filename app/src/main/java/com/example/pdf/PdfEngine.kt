@@ -267,7 +267,12 @@ object PdfEngine {
         try {
             val targetWidthPt = 595
 
-            images.forEachIndexed { idx, bmp ->
+            val validImages = images.filter { !it.isRecycled && it.width > 0 && it.height > 0 }
+            if (validImages.isEmpty()) {
+                throw IllegalStateException("Tidak ada gambar scan valid yang dapat disusun menjadi PDF.")
+            }
+
+            validImages.forEachIndexed { idx, bmp ->
                 val aspect = bmp.height.toFloat() / max(1, bmp.width).toFloat()
                 val targetHeightPt = max(1, (targetWidthPt * aspect).roundToInt())
                 val pageInfo = PdfDocument.PageInfo.Builder(targetWidthPt, targetHeightPt, idx + 1).create()
@@ -296,7 +301,16 @@ object PdfEngine {
         preserveLayout: Boolean,
         preserveTypography: Boolean
     ): Bitmap = withContext(Dispatchers.Default) {
-        val out = originalBitmap.copy(Bitmap.Config.ARGB_8888, true)
+        if (originalBitmap.isRecycled) {
+            throw IllegalStateException("Halaman PDF tidak lagi tersedia di memori. Silakan muat ulang dokumen.")
+        }
+        val out = originalBitmap.copy(Bitmap.Config.ARGB_8888, true) ?: Bitmap.createBitmap(
+            max(1, originalBitmap.width),
+            max(1, originalBitmap.height),
+            Bitmap.Config.ARGB_8888
+        ).also { fallback ->
+            Canvas(fallback).drawBitmap(originalBitmap, 0f, 0f, null)
+        }
         val canvas = Canvas(out)
         val pageW = out.width.toFloat()
         val pageH = out.height.toFloat()
@@ -474,7 +488,8 @@ object PdfEngine {
         pageCount: Int,
         translatedPages: Map<Int, Bitmap>,
         baseFileName: String,
-        targetLanguageCode: String
+        targetLanguageCode: String,
+        pageIndices: List<Int> = (0 until pageCount).toList()
     ): File = withContext(Dispatchers.IO) {
         val cleanBase = baseFileName.removeSuffix(".pdf").removeSuffix(".PDF")
             .replace(Regex("[^a-zA-Z0-9._-]"), "_")
@@ -484,19 +499,23 @@ object PdfEngine {
         val doc = PdfDocument()
         try {
             val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
+            val indicesToExport = pageIndices
+                .filter { it in 0 until pageCount }
+                .ifEmpty { (0 until pageCount).toList() }
 
-            for (i in 0 until pageCount) {
-                val pageBitmap = translatedPages[i] ?: renderPageBitmap(originalPdfFile, i)
+            indicesToExport.forEachIndexed { outIdx, pageIndex ->
+                val cached = translatedPages[pageIndex]?.takeIf { !it.isRecycled && it.width > 0 && it.height > 0 }
+                val pageBitmap = cached ?: renderPageBitmap(originalPdfFile, pageIndex)
                 val widthPt = 595
                 val aspect = pageBitmap.height.toFloat() / max(1, pageBitmap.width).toFloat()
                 val heightPt = max(1, (widthPt * aspect).roundToInt())
 
-                val pageInfo = PdfDocument.PageInfo.Builder(widthPt, heightPt, i + 1).create()
+                val pageInfo = PdfDocument.PageInfo.Builder(widthPt, heightPt, outIdx + 1).create()
                 val page = doc.startPage(pageInfo)
                 page.canvas.drawBitmap(pageBitmap, null, Rect(0, 0, widthPt, heightPt), paint)
                 doc.finishPage(page)
 
-                if (!translatedPages.containsKey(i)) {
+                if (cached == null && !pageBitmap.isRecycled) {
                     pageBitmap.recycle()
                 }
             }

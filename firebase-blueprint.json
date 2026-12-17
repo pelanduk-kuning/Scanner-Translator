@@ -34,6 +34,10 @@
           "type": "string",
           "description": "Optional Google account profile photo URL."
         },
+        "savedGlossary": {
+          "type": "string",
+          "description": "Optional cloud-synced comma-separated glossary terms preserved across translations."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -54,6 +58,67 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "TranslationRecord": {
+      "title": "Translation History Record",
+      "description": "Saved document translation summary and extracted translated text synced per user.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "fileName": {
+          "type": "string",
+          "description": "Original PDF or scanned document filename."
+        },
+        "sourceLanguage": {
+          "type": "string",
+          "description": "Source language code used for translation."
+        },
+        "targetLanguage": {
+          "type": "string",
+          "description": "Target language code for translated output."
+        },
+        "pageCount": {
+          "type": "integer",
+          "description": "Number of pages translated in this run."
+        },
+        "translatedPageRange": {
+          "type": "string",
+          "description": "Human-readable page range label (e.g., Hal 1-3)."
+        },
+        "translatedText": {
+          "type": "string",
+          "description": "Extracted translated text from the translated pages."
+        },
+        "preservedNouns": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Optional list of preserved proper nouns."
+        },
+        "favorite": {
+          "type": "boolean",
+          "description": "Whether the user has starred/favorited this translation record."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the translation completed."
+        }
+      },
+      "required": [
+        "userId",
+        "fileName",
+        "sourceLanguage",
+        "targetLanguage",
+        "pageCount",
+        "translatedPageRange",
+        "translatedText",
+        "createdAt"
+      ]
     }
   },
   "auth": {
@@ -67,6 +132,12 @@
         "$ref": "#/entities/UserAccount"
       },
       "description": "Private per-user registration profile document keyed by Firebase Auth UID."
+    },
+    "users/{userId}/translations/{translationId}": {
+      "schema": {
+        "$ref": "#/entities/TranslationRecord"
+      },
+      "description": "Private per-user cloud-synced translation history records."
     }
   }
 }

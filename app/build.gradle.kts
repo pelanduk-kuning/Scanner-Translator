@@ -97,6 +97,9 @@ dependencies {
   implementation(libs.googleid)
   implementation(libs.firebase.appcheck.recaptcha)
   implementation(libs.firebase.appcheck.debug)
+  implementation(libs.mlkit.translate)
+  implementation(libs.mlkit.text.recognition)
+  implementation(libs.mlkit.language.id)
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)
 

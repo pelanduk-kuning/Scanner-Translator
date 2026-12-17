@@ -1,6 +1,7 @@
 package com.example.model
 
 import android.graphics.Bitmap
+import com.example.util.TranslationFailureInfo
 import java.io.File
 
 data class LanguageOption(
@@ -29,7 +30,8 @@ val TARGET_LANGUAGES = listOf(
     LanguageOption("Mandarin Chinese", "Mandarin (中文)"),
     LanguageOption("Spanish", "Spanyol (Español)"),
     LanguageOption("German", "Jerman (Deutsch)"),
-    LanguageOption("French", "Prancis (Français)")
+    LanguageOption("French", "Prancis (Français)"),
+    LanguageOption("Arabic", "Arab (العربية)")
 )
 
 enum class ScanFilterType(val label: String, val subtitle: String) {
@@ -46,8 +48,101 @@ enum class PreviewMode(val label: String) {
 
 enum class StudioDestination(val label: String) {
     SETUP("Studio"),
-    PREVIEW("Pratinjau")
+    VOICE("Suara"),
+    PREVIEW("Pratinjau"),
+    HISTORY("Riwayat")
 }
+
+enum class VoiceStudioMode(val label: String, val subtitle: String) {
+    SPEECH_TO_SPEECH("Suara ↔ Suara", "Terjemah 2-arah"),
+    SPEECH_TO_TEXT("Suara → Teks", "Transkripsi"),
+    TEXT_TO_SPEECH("Teks → Suara", "Baca & ekspor")
+}
+
+enum class VoiceSpeakerSide {
+    SPEAKER_A,
+    SPEAKER_B,
+    STT_MIC
+}
+
+data class VoiceSpeechResult(
+    val detectedLanguage: String,
+    val transcript: String,
+    val translatedText: String
+)
+
+data class VoiceTurnItem(
+    val id: String,
+    val speakerSide: VoiceSpeakerSide,
+    val sourceLanguage: String,
+    val targetLanguage: String,
+    val detectedLanguage: String,
+    val transcript: String,
+    val translatedText: String,
+    val timestampLabel: String
+)
+
+enum class AppThemeMode(val label: String) {
+    SYSTEM("Otomatis"),
+    LIGHT("Terang"),
+    DARK("Gelap")
+}
+
+enum class TranslationTone(
+    val label: String,
+    val subtitle: String,
+    val promptDirective: String
+) {
+    NATURAL(
+        label = "Alami",
+        subtitle = "Bahasa luwes & mudah dipahami",
+        promptDirective = "STYLE/TONE: Use clear, natural, fluent everyday phrasing suitable for articles, books, and general documents."
+    ),
+    FORMAL(
+        label = "Resmi",
+        subtitle = "Kontrak, surat dinas & bisnis",
+        promptDirective = "STYLE/TONE: Use strictly formal, polite, official business/legal register appropriate for contracts, official letters, and corporate reports."
+    ),
+    TECHNICAL(
+        label = "Teknis",
+        subtitle = "Jurnal, medis & panduan teknis",
+        promptDirective = "STYLE/TONE: Use precise academic, scientific, or engineering terminology, preserving exact technical definitions, units, and formal accuracy."
+    )
+}
+
+enum class TranslationEngineMode(
+    val label: String,
+    val shortBadge: String,
+    val subtitle: String
+) {
+    SMART_HYBRID(
+        label = "Otomatis",
+        shortBadge = "Gemini → MT",
+        subtitle = "Pakai kuota Gemini AI dulu, otomatis ke Google MT jika habis"
+    ),
+    GOOGLE_MT(
+        label = "Google MT",
+        shortBadge = "0 Token AI",
+        subtitle = "Terjemahan cepat di perangkat, tanpa kuota token"
+    ),
+    GEMINI_AI(
+        label = "Gemini AI",
+        shortBadge = "Presisi AI",
+        subtitle = "Analisis tata letak, tabel & aksara kompleks"
+    )
+}
+
+data class DocumentInsightSummary(
+    val headline: String,
+    val keyPoints: List<String>,
+    val actionItems: List<String>
+)
+
+data class DocumentQaEntry(
+    val id: String,
+    val question: String,
+    val answer: String
+)
 
 enum class LogLevel {
     INFO,
@@ -108,6 +203,17 @@ data class LoadedPdfDocument(
     val file: File
 )
 
+data class CompletedTranslationPayload(
+    val id: String,
+    val fileName: String,
+    val sourceLanguage: String,
+    val targetLanguage: String,
+    val pageCount: Int,
+    val translatedPageRange: String,
+    val translatedText: String,
+    val preservedNouns: List<String>
+)
+
 sealed interface TranslationStatus {
     data object Idle : TranslationStatus
     data object LoadingDocument : TranslationStatus
@@ -120,5 +226,8 @@ sealed interface TranslationStatus {
     data class Completed(
         val exportedPdfFile: File?
     ) : TranslationStatus
-    data class Error(val message: String) : TranslationStatus
+    data class Error(
+        val message: String,
+        val failureInfo: TranslationFailureInfo? = null
+    ) : TranslationStatus
 }

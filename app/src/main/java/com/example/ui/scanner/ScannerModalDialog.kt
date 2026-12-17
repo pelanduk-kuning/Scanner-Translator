@@ -50,10 +50,12 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Crop
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FlashOff
 import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.FlipCameraAndroid
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.NoPhotography
 import androidx.compose.material.icons.filled.Translate
@@ -66,6 +68,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -74,6 +77,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -116,8 +120,12 @@ fun ScannerModalDialog(
     selectedIndex: Int,
     activeFilter: ScanFilterType,
     targetLanguageCode: String = "Indonesian",
+    isDeviceOnline: Boolean = true,
+    hasGeminiQuotaRemaining: Boolean = true,
     isCompiling: Boolean,
     isProcessingCapture: Boolean = false,
+    scannerErrorMessage: String? = null,
+    onClearScannerError: () -> Unit = {},
     onClose: () -> Unit,
     onCaptureAndAutoTranslate: (Bitmap) -> Unit,
     onImportGalleryAndAutoTranslate: (List<Uri>) -> Unit,
@@ -126,6 +134,7 @@ fun ScannerModalDialog(
     onSelectPage: (Int) -> Unit,
     onFilterSelected: (ScanFilterType) -> Unit,
     onRotateSelected: (Int) -> Unit,
+    onCropSelected: (Float, Float, Float, Float) -> Unit = { _, _, _, _ -> },
     onMovePage: (Int, Int) -> Unit,
     onRemovePage: (Int) -> Unit,
     onClearAll: () -> Unit,
@@ -136,13 +145,17 @@ fun ScannerModalDialog(
     val captureScope = rememberCoroutineScope()
 
     val targetLangLabel = remember(targetLanguageCode) {
-        TARGET_LANGUAGES.firstOrNull { it.code == targetLanguageCode }?.label ?: targetLanguageCode
+        TARGET_LANGUAGES.firstOrNull { it.code.equals(targetLanguageCode, ignoreCase = true) }?.label ?: targetLanguageCode
     }
 
-    // Default ON: single tap scan immediately translates the scanned result
-    var autoTranslateOnScan by remember { mutableStateOf(true) }
+    // Default ON: single tap scan/upload immediately translates the scanned result
+    var autoTranslateOnScan by rememberSaveable { mutableStateOf(true) }
+    var cropBeforeAutoTranslate by rememberSaveable { mutableStateOf(false) }
     var currentView by remember { mutableStateOf(FullScreenScannerView.CAMERA) }
     var capturedPreviewBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var pendingAutoCropBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var isCroppingSelectedPage by remember { mutableStateOf(false) }
+    var pagesCountBeforeImport by remember { mutableIntStateOf(-1) }
 
     var lensFacing by remember { mutableIntStateOf(CameraSelector.LENS_FACING_BACK) }
     var torchEnabled by remember { mutableStateOf(false) }
@@ -161,6 +174,7 @@ fun ScannerModalDialog(
 
     val previewView = remember {
         PreviewView(context).apply {
+            implementationMode = PreviewView.ImplementationMode.COMPATIBLE
             scaleType = PreviewView.ScaleType.FILL_CENTER
         }
     }
@@ -171,16 +185,64 @@ fun ScannerModalDialog(
         hasCameraPermission = granted
     }
 
-    val photoPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 20)
-    ) { uris ->
+    val handleSelectedPhotoUris: (List<Uri>) -> Unit = { uris ->
         if (uris.isNotEmpty()) {
+            captureErrorMessage = null
+            onClearScannerError()
             if (autoTranslateOnScan) {
                 onImportGalleryAndAutoTranslate(uris)
             } else {
+                pagesCountBeforeImport = pages.size
                 onImportGalleryUris(uris)
-                currentView = FullScreenScannerView.PREVIEW
             }
+        }
+    }
+
+    val singlePhotoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            handleSelectedPhotoUris(listOf(uri))
+        }
+    }
+
+    val multiPhotoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 10)
+    ) { uris ->
+        handleSelectedPhotoUris(uris)
+    }
+
+    val documentImagePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        handleSelectedPhotoUris(uris)
+    }
+
+    val launchFilePhotoPicker: () -> Unit = {
+        captureErrorMessage = null
+        onClearScannerError()
+        runCatching {
+            documentImagePickerLauncher.launch(arrayOf("image/*"))
+        }.onFailure { err ->
+            Log.e(TAG, "Failed to open document image picker", err)
+            captureErrorMessage = "Tidak dapat membuka pemilih file foto di perangkat ini."
+        }
+    }
+
+    val launchGalleryPhotoPicker: () -> Unit = {
+        captureErrorMessage = null
+        onClearScannerError()
+        val request = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+        val launched = runCatching {
+            if (autoTranslateOnScan) {
+                singlePhotoPickerLauncher.launch(request)
+            } else {
+                multiPhotoPickerLauncher.launch(request)
+            }
+        }
+        if (launched.isFailure) {
+            Log.w(TAG, "Photo Picker launch failed, falling back to SAF OpenMultipleDocuments", launched.exceptionOrNull())
+            launchFilePhotoPicker()
         }
     }
 
@@ -190,15 +252,31 @@ fun ScannerModalDialog(
         }
     }
 
-    LaunchedEffect(pages.size, isProcessingCapture, isCompiling, currentView) {
+    LaunchedEffect(pages.size, isProcessingCapture, isCompiling, currentView, pagesCountBeforeImport, scannerErrorMessage, autoTranslateOnScan) {
+        if (pagesCountBeforeImport >= 0) {
+            if (pages.size > pagesCountBeforeImport) {
+                pagesCountBeforeImport = -1
+                if (!autoTranslateOnScan) {
+                    currentView = FullScreenScannerView.PREVIEW
+                }
+            } else if (!isProcessingCapture && scannerErrorMessage != null) {
+                pagesCountBeforeImport = -1
+            }
+        }
+        if (autoTranslateOnScan && !isProcessingCapture && !isCompiling && scannerErrorMessage != null) {
+            capturedPreviewBitmap = null
+            if (currentView == FullScreenScannerView.PREVIEW) {
+                currentView = FullScreenScannerView.CAMERA
+            }
+        }
         if (currentView == FullScreenScannerView.CAMERA && !isProcessingCapture && !isCompiling) {
             capturedPreviewBitmap = null
         }
         if (!autoTranslateOnScan && !isProcessingCapture && pages.isNotEmpty() && capturedPreviewBitmap != null) {
             capturedPreviewBitmap = null
         }
-        if (!autoTranslateOnScan && pages.isEmpty() && !isProcessingCapture && capturedPreviewBitmap == null &&
-            currentView == FullScreenScannerView.PREVIEW
+        if (!autoTranslateOnScan && pages.isEmpty() && !isProcessingCapture && pagesCountBeforeImport < 0 &&
+            capturedPreviewBitmap == null && currentView == FullScreenScannerView.PREVIEW
         ) {
             currentView = FullScreenScannerView.CAMERA
         }
@@ -246,6 +324,8 @@ fun ScannerModalDialog(
 
             onDispose {
                 isDisposed = true
+                boundCamera = null
+                imageCapture = null
                 if (cameraProviderFuture.isDone) {
                     runCatching { cameraProviderFuture.get().unbindAll() }
                 }
@@ -255,7 +335,7 @@ fun ScannerModalDialog(
 
     Dialog(
         onDismissRequest = {
-            if (!isCompiling && !isProcessingCapture) onClose()
+            if (!isCapturing && !isCompiling && !isProcessingCapture) onClose()
         },
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
@@ -263,10 +343,19 @@ fun ScannerModalDialog(
         )
     ) {
         BackHandler {
-            if (currentView == FullScreenScannerView.PREVIEW && !isCompiling && !isProcessingCapture) {
-                currentView = FullScreenScannerView.CAMERA
-            } else if (!isCompiling && !isProcessingCapture) {
-                onClose()
+            when {
+                pendingAutoCropBitmap != null -> {
+                    pendingAutoCropBitmap = null
+                }
+                isCroppingSelectedPage -> {
+                    isCroppingSelectedPage = false
+                }
+                currentView == FullScreenScannerView.PREVIEW && !isCapturing && !isCompiling && !isProcessingCapture -> {
+                    currentView = FullScreenScannerView.CAMERA
+                }
+                !isCapturing && !isCompiling && !isProcessingCapture -> {
+                    onClose()
+                }
             }
         }
 
@@ -286,11 +375,8 @@ fun ScannerModalDialog(
                         onRequestPermission = {
                             cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
                         },
-                        onOpenGallery = {
-                            photoPickerLauncher.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                            )
-                        }
+                        onOpenGallery = launchGalleryPhotoPicker,
+                        onOpenFilePicker = launchFilePhotoPicker
                     )
                 } else {
                     AndroidView(
@@ -375,7 +461,7 @@ fun ScannerModalDialog(
                     ) {
                         IconButton(
                             onClick = {
-                                if (!isCompiling && !isProcessingCapture) onClose()
+                                if (!isCapturing && !isCompiling && !isProcessingCapture) onClose()
                             },
                             modifier = Modifier.testTag("close_scanner_button")
                         ) {
@@ -388,13 +474,24 @@ fun ScannerModalDialog(
                     }
 
                     // Active target language auto-translate pill
+                    val activeScanEngineLabel = when {
+                        !isDeviceOnline -> "Offline • Google MT"
+                        !hasGeminiQuotaRemaining -> "Google MT Otomatis"
+                        else -> "Gemini AI"
+                    }
+                    val pillAccentColor = when {
+                        !isDeviceOnline -> Color(0xFFFBBF24)
+                        !hasGeminiQuotaRemaining -> Color(0xFF38BDF8)
+                        else -> Color(0xFF5EEAD4)
+                    }
                     Surface(
                         shape = CircleShape,
                         color = Color.Black.copy(alpha = 0.6f),
-                        border = BorderStroke(1.dp, StudioTeal.copy(alpha = 0.75f)),
+                        border = BorderStroke(1.dp, pillAccentColor.copy(alpha = 0.78f)),
                         modifier = Modifier
                             .weight(1f, fill = false)
                             .padding(horizontal = 8.dp)
+                            .testTag("scanner_engine_status_pill")
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
@@ -404,14 +501,14 @@ fun ScannerModalDialog(
                             Icon(
                                 imageVector = Icons.Default.AutoAwesome,
                                 contentDescription = null,
-                                tint = Color(0xFF5EEAD4),
+                                tint = pillAccentColor,
                                 modifier = Modifier.size(15.dp)
                             )
                             Text(
                                 text = if (autoTranslateOnScan) {
-                                    "Auto Terjemah → $targetLangLabel"
+                                    "$activeScanEngineLabel → $targetLangLabel"
                                 } else {
-                                    "Multi-Hal (${pages.size}) → $targetLangLabel"
+                                    "Multi-Hal (${pages.size}) • $activeScanEngineLabel → $targetLangLabel"
                                 },
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.SemiBold,
@@ -466,6 +563,23 @@ fun ScannerModalDialog(
                                 }
                             }
                         } else if (currentView == FullScreenScannerView.PREVIEW && !isCompiling && !isProcessingCapture) {
+                            Surface(
+                                shape = CircleShape,
+                                color = Color.Black.copy(alpha = 0.55f),
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.2f))
+                            ) {
+                                IconButton(
+                                    onClick = { isCroppingSelectedPage = true },
+                                    enabled = selectedIndex in pages.indices,
+                                    modifier = Modifier.testTag("preview_crop_photo_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Crop,
+                                        contentDescription = "Potong area dokumen",
+                                        tint = Color(0xFF5EEAD4)
+                                    )
+                                }
+                            }
                             Surface(
                                 shape = CircleShape,
                                 color = Color.Black.copy(alpha = 0.55f),
@@ -532,16 +646,27 @@ fun ScannerModalDialog(
                 }
 
                 // Guidance / Error status chip
-                if (captureErrorMessage != null) {
+                val activeError = captureErrorMessage ?: scannerErrorMessage
+                if (activeError != null) {
                     Surface(
-                        shape = CircleShape,
-                        color = Color(0xCC991B1B)
+                        shape = RoundedCornerShape(14.dp),
+                        color = Color(0xDD991B1B),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable {
+                                captureErrorMessage = null
+                                onClearScannerError()
+                            }
+                            .testTag("scanner_error_banner")
                     ) {
                         Text(
-                            text = captureErrorMessage.orEmpty(),
+                            text = activeError,
                             style = MaterialTheme.typography.labelSmall,
                             color = Color.White,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                         )
                     }
                 } else if (currentView == FullScreenScannerView.CAMERA && hasCameraPermission && cameraError == null) {
@@ -550,13 +675,15 @@ fun ScannerModalDialog(
                         color = Color.Black.copy(alpha = 0.48f)
                     ) {
                         Text(
-                            text = if (autoTranslateOnScan) {
-                                "Jepret dokumen untuk langsung diterjemahkan otomatis"
-                            } else {
-                                "Mode multi-halaman • Jepret beberapa halaman lalu tekan Selesai & Buat PDF"
+                            text = when {
+                                !isDeviceOnline -> "Perangkat offline • hasil scan otomatis diterjemahkan dengan Google MT"
+                                !hasGeminiQuotaRemaining -> "Kuota Gemini habis • hasil scan otomatis beralih ke Google MT"
+                                autoTranslateOnScan -> "Scan otomatis pakai Gemini AI • beralih ke Google MT saat kuota habis/offline"
+                                else -> "Mode multi-halaman • Jepret / unggah foto lalu tekan Selesai & Buat PDF"
                             },
                             style = MaterialTheme.typography.labelSmall,
-                            color = Color(0xFF6EE7B7),
+                            color = if (!isDeviceOnline) Color(0xFFFDE68A) else Color(0xFF6EE7B7),
+                            textAlign = TextAlign.Center,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
                         )
                     }
@@ -589,13 +716,26 @@ fun ScannerModalDialog(
                                 modifier = Modifier.size(34.dp)
                             )
                             Text(
-                                text = "Menyiapkan Terjemahan Otomatis...",
+                                text = if (isCompiling) {
+                                    when {
+                                        !isDeviceOnline -> "Mode Offline: Menerjemahkan dengan Google MT..."
+                                        !hasGeminiQuotaRemaining -> "Kuota Gemini Habis: Beralih ke Google MT..."
+                                        else -> "Menyiapkan Terjemahan Gemini AI..."
+                                    }
+                                } else {
+                                    "Memuat Foto Dokumen..."
+                                },
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
-                                color = Color.White
+                                color = Color.White,
+                                textAlign = TextAlign.Center
                             )
                             Text(
-                                text = "Hasil scan langsung diterjemahkan ke $targetLangLabel",
+                                text = if (isCompiling) {
+                                    "Hasil scan langsung diterjemahkan ke $targetLangLabel"
+                                } else {
+                                    "Menyiapkan gambar ke layar pratinjau scanner"
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = Color(0xFFCBD5E1),
                                 textAlign = TextAlign.Center
@@ -634,6 +774,7 @@ fun ScannerModalDialog(
                                     ),
                                     modifier = Modifier
                                         .weight(1f)
+                                        .minimumInteractiveComponentSize()
                                         .clip(CircleShape)
                                         .clickable { onFilterSelected(filter) }
                                         .testTag("scan_filter_${filter.name.lowercase()}")
@@ -700,6 +841,88 @@ fun ScannerModalDialog(
                     }
                 }
 
+                // Quick Upload from Files / Downloads pill + optional Crop-before-translate chip
+                if (currentView == FullScreenScannerView.CAMERA || !autoTranslateOnScan) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = Color.Black.copy(alpha = 0.58f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(CircleShape)
+                                .clickable(enabled = !isCapturing && !isCompiling && !isProcessingCapture) {
+                                    launchFilePhotoPicker()
+                                }
+                                .testTag("scanner_pick_file_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.FolderOpen,
+                                    contentDescription = "Unggah foto dari file atau unduhan",
+                                    tint = Color(0xFF5EEAD4),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "File / Unduhan",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White
+                                )
+                            }
+                        }
+
+                        if (autoTranslateOnScan && currentView == FullScreenScannerView.CAMERA) {
+                            Surface(
+                                shape = CircleShape,
+                                color = if (cropBeforeAutoTranslate) {
+                                    StudioTeal.copy(alpha = 0.85f)
+                                } else {
+                                    Color.Black.copy(alpha = 0.58f)
+                                },
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (cropBeforeAutoTranslate) Color(0xFF5EEAD4) else Color.White.copy(alpha = 0.28f)
+                                ),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clip(CircleShape)
+                                    .clickable(enabled = !isCapturing && !isCompiling && !isProcessingCapture) {
+                                        cropBeforeAutoTranslate = !cropBeforeAutoTranslate
+                                    }
+                                    .testTag("scanner_crop_before_translate_toggle")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Crop,
+                                        contentDescription = "Potong dulu sebelum terjemah",
+                                        tint = if (cropBeforeAutoTranslate) Color.White else Color(0xFF5EEAD4),
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Text(
+                                        text = if (cropBeforeAutoTranslate) "Potong Dulu: ON" else "Potong Dulu",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color.White
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // Primary Shutter & Side Actions Row
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -752,9 +975,7 @@ fun ScannerModalDialog(
                                     .size(52.dp)
                                     .clip(CircleShape)
                                     .clickable(enabled = !isCapturing && !isCompiling && !isProcessingCapture) {
-                                        photoPickerLauncher.launch(
-                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                        )
+                                        launchGalleryPhotoPicker()
                                     }
                                     .testTag("scanner_pick_gallery_button")
                             ) {
@@ -838,12 +1059,16 @@ fun ScannerModalDialog(
                                                     }
                                                     isCapturing = false
                                                     if (bmp != null) {
-                                                        capturedPreviewBitmap = bmp
-                                                        currentView = FullScreenScannerView.PREVIEW
-                                                        if (autoTranslateOnScan) {
-                                                            onCaptureAndAutoTranslate(bmp)
+                                                        if (autoTranslateOnScan && cropBeforeAutoTranslate) {
+                                                            pendingAutoCropBitmap = bmp
                                                         } else {
-                                                            onCaptureBitmap(bmp)
+                                                            capturedPreviewBitmap = bmp
+                                                            currentView = FullScreenScannerView.PREVIEW
+                                                            if (autoTranslateOnScan) {
+                                                                onCaptureAndAutoTranslate(bmp)
+                                                            } else {
+                                                                onCaptureBitmap(bmp)
+                                                            }
                                                         }
                                                     } else {
                                                         captureErrorMessage = "Gagal memproses foto. Silakan coba lagi."
@@ -927,6 +1152,46 @@ fun ScannerModalDialog(
                     }
                 }
             }
+
+            // =================================================================
+            // LAYER 5: INTERACTIVE DOCUMENT CROP OVERLAY
+            // =================================================================
+            val autoCropTarget = pendingAutoCropBitmap
+            if (autoCropTarget != null) {
+                ScanCropOverlay(
+                    bitmap = autoCropTarget,
+                    confirmLabel = "Potong & Terjemahkan",
+                    onCancel = { pendingAutoCropBitmap = null },
+                    onConfirmCrop = { left, top, right, bottom ->
+                        pendingAutoCropBitmap = null
+                        captureScope.launch {
+                            val cropped = withContext(Dispatchers.Default) {
+                                cropBitmapByFraction(autoCropTarget, left, top, right, bottom)
+                            }
+                            capturedPreviewBitmap = cropped
+                            currentView = FullScreenScannerView.PREVIEW
+                            onCaptureAndAutoTranslate(cropped)
+                        }
+                    }
+                )
+            } else if (isCroppingSelectedPage) {
+                val pageBmp = pages.getOrNull(selectedIndex)?.processedBitmap
+                if (pageBmp != null) {
+                    ScanCropOverlay(
+                        bitmap = pageBmp,
+                        confirmLabel = "Terapkan Potongan",
+                        onCancel = { isCroppingSelectedPage = false },
+                        onConfirmCrop = { left, top, right, bottom ->
+                            isCroppingSelectedPage = false
+                            onCropSelected(left, top, right, bottom)
+                        }
+                    )
+                } else {
+                    LaunchedEffect(Unit) {
+                        isCroppingSelectedPage = false
+                    }
+                }
+            }
         }
     }
 }
@@ -936,7 +1201,8 @@ private fun FullScreenCameraFallback(
     hasPermission: Boolean,
     errorMessage: String?,
     onRequestPermission: () -> Unit,
-    onOpenGallery: () -> Unit
+    onOpenGallery: () -> Unit,
+    onOpenFilePicker: () -> Unit
 ) {
     Box(
         modifier = Modifier
@@ -963,7 +1229,7 @@ private fun FullScreenCameraFallback(
                 textAlign = TextAlign.Center
             )
             Text(
-                text = "Anda juga dapat langsung memilih foto dokumen dari galeri untuk diterjemahkan otomatis.",
+                text = "Anda dapat langsung mengunggah foto dokumen dari Galeri atau File untuk diterjemahkan otomatis.",
                 style = MaterialTheme.typography.bodySmall,
                 color = Color(0xFF94A3B8),
                 textAlign = TextAlign.Center
@@ -975,8 +1241,21 @@ private fun FullScreenCameraFallback(
                     }
                 }
                 Button(onClick = onOpenGallery) {
-                    Text("Pilih Foto Galeri")
+                    Text("Pilih Galeri")
                 }
+            }
+            OutlinedButton(
+                onClick = onOpenFilePicker,
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f))
+            ) {
+                Icon(
+                    imageVector = Icons.Default.FolderOpen,
+                    contentDescription = null,
+                    tint = Color(0xFF5EEAD4),
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Upload dari File / Unduhan", color = Color.White)
             }
         }
     }
@@ -1036,4 +1315,23 @@ private fun imageProxyToBitmap(image: ImageProxy, maxDimension: Int = 2048): Bit
     } else {
         raw
     }
+}
+
+private fun cropBitmapByFraction(
+    source: Bitmap,
+    leftFrac: Float,
+    topFrac: Float,
+    rightFrac: Float,
+    bottomFrac: Float
+): Bitmap {
+    if (source.width <= 1 || source.height <= 1) return source
+    val l = leftFrac.coerceIn(0f, 0.9f)
+    val t = topFrac.coerceIn(0f, 0.9f)
+    val r = rightFrac.coerceIn(l + 0.08f, 1f)
+    val b = bottomFrac.coerceIn(t + 0.08f, 1f)
+    val x = (source.width * l).toInt().coerceIn(0, (source.width - 1).coerceAtLeast(0))
+    val y = (source.height * t).toInt().coerceIn(0, (source.height - 1).coerceAtLeast(0))
+    val w = (source.width * (r - l)).toInt().coerceIn(1, source.width - x)
+    val h = (source.height * (b - t)).toInt().coerceIn(1, source.height - y)
+    return Bitmap.createBitmap(source, x, y, w, h)
 }

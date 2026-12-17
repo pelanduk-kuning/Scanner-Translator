@@ -5,7 +5,7 @@
     <string name="scan_document">Scan Dokumen</string>
     <string name="sample_pdf">Contoh PDF</string>
     <string name="pick_pdf_title">Pilih file PDF dari perangkat</string>
-    <string name="pick_pdf_subtitle">Mendukung dokumen digital maupun hasil scan hingga 225 MB</string>
+    <string name="pick_pdf_subtitle">Mendukung dokumen digital maupun hasil scan</string>
     <string name="scan_camera_photo">Scan Kamera / Foto</string>
     <string name="remove_replace">Hapus / Ganti</string>
     <string name="language_section_title">Pengaturan Bahasa &amp; Kata Benda</string>
@@ -24,4 +24,8 @@
     <string name="verified_gmail_label">Google Mail Terverifikasi</string>
     <string name="open_account_profile">Buka profil akun Google</string>
     <string name="sign_out_google">Keluar dari Akun Google</string>
+    <string name="voice_studio_tab">Suara</string>
+    <string name="speech_to_speech_title">Speech-to-Speech</string>
+    <string name="speech_to_text_title">Speech-to-Text</string>
+    <string name="mic_permission_required">Izin mikrofon diperlukan untuk merekam suara.</string>
 </resources>
