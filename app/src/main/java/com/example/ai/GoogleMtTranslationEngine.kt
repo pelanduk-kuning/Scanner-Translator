@@ -18,8 +18,13 @@ import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.tasks.await
 import java.util.Locale
 
@@ -298,7 +303,21 @@ class GoogleMtTranslationEngine {
 
         val regions = mutableListOf<RawOcrRegion>()
         for (block in visionText.textBlocks) {
-            val useLineGranularity = preserveLayout && block.lines.size in 2..6
+            // Only split into per-line regions when lines have distinct column indents or wide gaps
+            // (e.g. headings/table rows); keep normal prose paragraphs cohesive for cleaner layout & translation.
+            val useLineGranularity = preserveLayout && block.lines.size in 2..6 && run {
+                val boxes = block.lines.mapNotNull { it.boundingBox }
+                if (boxes.size < 2) {
+                    false
+                } else {
+                    val avgH = boxes.map { it.height().coerceAtLeast(1) }.average().toFloat()
+                    val hasWideGap = boxes.zipWithNext().any { (a, b) -> (b.top - a.bottom) > avgH * 0.85f }
+                    val hasDistinctIndent = boxes.zipWithNext().any { (a, b) ->
+                        kotlin.math.abs(a.left - b.left) > bmpWidth * 0.055f
+                    }
+                    hasWideGap || hasDistinctIndent
+                }
+            }
             if (useLineGranularity) {
                 for (line in block.lines) {
                     val lineText = line.text.trim()
@@ -427,42 +446,52 @@ class GoogleMtTranslationEngine {
             )
             currentCoroutineContext().ensureActive()
 
-            val translatedBlocks = mutableListOf<TranslatedTextBlock>()
-            for (region in regions) {
-                currentCoroutineContext().ensureActive()
-                val rawText = region.text
-                // Skip translating pure numeric/currency tokens to keep tables crisp
-                val translated = if (isPureNumericOrSymbol(rawText)) {
-                    rawText
-                } else {
-                    val plan = ProperNounProtector.protect(
-                        text = rawText,
-                        sourceLangCode = sourceCode,
-                        customGlossaryTerms = glossaryTerms,
-                        preserveProperNouns = preserveNouns
-                    )
-                    preservedNouns.addAll(plan.detectedTerms)
-                    if (plan.skipTranslation) {
-                        rawText
-                    } else {
-                        val out = translator.translate(plan.maskedText).await()
-                        ProperNounProtector.restore(out, plan).trim().ifBlank { rawText }
-                    }
-                }
+            val translateSemaphore = Semaphore(4)
+            val regionResults = coroutineScope {
+                regions.map { region ->
+                    async {
+                        translateSemaphore.withPermit {
+                            currentCoroutineContext().ensureActive()
+                            val rawText = region.text
+                            val detectedForRegion = mutableListOf<String>()
+                            // Skip translating pure numeric/currency tokens to keep tables crisp
+                            val translated = if (isPureNumericOrSymbol(rawText)) {
+                                rawText
+                            } else {
+                                val plan = ProperNounProtector.protect(
+                                    text = rawText,
+                                    sourceLangCode = sourceCode,
+                                    customGlossaryTerms = glossaryTerms,
+                                    preserveProperNouns = preserveNouns
+                                )
+                                detectedForRegion.addAll(plan.detectedTerms)
+                                if (plan.skipTranslation) {
+                                    rawText
+                                } else {
+                                    val out = translator.translate(plan.maskedText).await()
+                                    ProperNounProtector.restore(out, plan).trim().ifBlank { rawText }
+                                }
+                            }
 
-                translatedBlocks += TranslatedTextBlock(
-                    originalText = rawText,
-                    translatedText = translated,
-                    yMin = region.yMin,
-                    xMin = region.xMin,
-                    yMax = region.yMax,
-                    xMax = region.xMax,
-                    fontStyle = TextFontStyle.SANS,
-                    isBold = region.isHeadingLike,
-                    isItalic = false,
-                    alignment = region.alignment
-                )
+                            TranslatedTextBlock(
+                                originalText = rawText,
+                                translatedText = translated,
+                                yMin = region.yMin,
+                                xMin = region.xMin,
+                                yMax = region.yMax,
+                                xMax = region.xMax,
+                                fontStyle = TextFontStyle.SANS,
+                                isBold = region.isHeadingLike,
+                                isItalic = false,
+                                alignment = region.alignment
+                            ) to detectedForRegion
+                        }
+                    }
+                }.awaitAll()
             }
+
+            val translatedBlocks = regionResults.map { it.first }
+            regionResults.forEach { (_, nouns) -> preservedNouns.addAll(nouns) }
 
             PageTranslationResult(
                 pageIndex = pageIndex,

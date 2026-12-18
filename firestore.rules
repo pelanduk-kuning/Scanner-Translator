@@ -50,24 +50,57 @@ service cloud.firestore {
           && data.preferredTargetLanguage.size() <= 40
           && data.registrationCompleted is bool
           && (!('photoUrl' in data) || data.photoUrl == null || (data.photoUrl is string && data.photoUrl.size() <= 500))
+          && (!('savedGlossary' in data) || data.savedGlossary == null || (data.savedGlossary is string && data.savedGlossary.size() <= 2000))
+          && (!('freeTokens' in data) || (data.freeTokens is int && data.freeTokens >= 0 && data.freeTokens <= 1000))
+          && (!('dailyQuotaLimit' in data) || (data.dailyQuotaLimit is int && data.dailyQuotaLimit >= 1 && data.dailyQuotaLimit <= 100))
+          && (!('lastQuotaResetDate' in data) || data.lastQuotaResetDate == null || (data.lastQuotaResetDate is string && data.lastQuotaResetDate.size() <= 20))
           && data.updatedAt is timestamp
           && data.updatedAt <= request.time;
     }
 
-     // Validasi perubahan kuota token: hanya boleh berkurang saat pemakaian,
-    // atau di-reset ke maksimal dailyQuotaLimit (5) jika tanggal reset berubah.
+    // Validasi perubahan kuota token: hanya boleh berkurang saat pemakaian,
+    // atau di-reset ke maksimal max(oldTokens, dailyQuotaLimit) jika tanggal reset berubah.
     function isValidTokenChange() {
       let oldTokens = ('freeTokens' in existing()) ? existing().freeTokens : 0;
       let newTokens = ('freeTokens' in incoming()) ? incoming().freeTokens : oldTokens;
-      let oldDate = ('lastQuotaResetDate' in existing()) ? existing().lastQuotaResetDate : '';
-      let newDate = ('lastQuotaResetDate' in incoming()) ? incoming().lastQuotaResetDate : oldDate;
-      let dailyLimit = ('dailyQuotaLimit' in existing()) ? existing().dailyQuotaLimit : 5;
+      let oldDate = ('lastQuotaResetDate' in existing() && existing().lastQuotaResetDate is string) ? existing().lastQuotaResetDate : '';
+      let newDate = ('lastQuotaResetDate' in incoming() && incoming().lastQuotaResetDate is string) ? incoming().lastQuotaResetDate : oldDate;
+      let dailyLimit = ('dailyQuotaLimit' in existing() && existing().dailyQuotaLimit is int) ? existing().dailyQuotaLimit : 5;
+      let maxResetTokens = oldTokens > dailyLimit ? oldTokens : dailyLimit;
 
       return (newTokens == oldTokens && newDate == oldDate)
           || (newTokens < oldTokens && newTokens >= 0 && newDate == oldDate)
-          || (newDate != oldDate && newDate.size() == 10 && newTokens <= dailyLimit && newTokens >= oldTokens);
+          || (newDate != oldDate && newDate.size() == 10 && newTokens >= 0 && newTokens <= maxResetTokens);
+    }
 
-// =========================================================================
+    function isValidTranslationRecord(data) {
+      return data.userId is string
+          && data.userId == request.auth.uid
+          && data.fileName is string
+          && data.fileName.size() >= 1
+          && data.fileName.size() <= 200
+          && data.sourceLanguage is string
+          && data.sourceLanguage.size() >= 1
+          && data.sourceLanguage.size() <= 40
+          && data.targetLanguage is string
+          && data.targetLanguage.size() >= 1
+          && data.targetLanguage.size() <= 40
+          && data.pageCount is int
+          && data.pageCount >= 1
+          && data.pageCount <= 500
+          && data.translatedPageRange is string
+          && data.translatedPageRange.size() >= 1
+          && data.translatedPageRange.size() <= 40
+          && data.translatedText is string
+          && data.translatedText.size() >= 1
+          && data.translatedText.size() <= 15000
+          && (!('preservedNouns' in data) || (data.preservedNouns is list && data.preservedNouns.size() <= 40))
+          && (!('favorite' in data) || data.favorite is bool)
+          && data.createdAt is timestamp
+          && data.createdAt <= request.time;
+    }
+
+    // =========================================================================
     // User Accounts (Private PII: strictly owner-only, never listable)
     // =========================================================================
 
@@ -95,15 +128,21 @@ service cloud.firestore {
               'preferredTargetLanguage',
               'registrationCompleted',
               'photoUrl',
+              'savedGlossary',
+              'freeTokens',
+              'dailyQuotaLimit',
+              'lastQuotaResetDate',
               'createdAt',
               'updatedAt'
           ])
+          && (!('freeTokens' in incoming()) || incoming().freeTokens <= 10)
           && incoming().createdAt is timestamp
           && incoming().createdAt <= request.time;
 
       allow update: if isOwner(userId)
           && isValidId(userId)
           && isValidUserAccount(incoming())
+          && isValidTokenChange()
           && incoming().keys().hasOnly([
               'userId',
               'email',
@@ -112,22 +151,74 @@ service cloud.firestore {
               'preferredTargetLanguage',
               'registrationCompleted',
               'photoUrl',
+              'savedGlossary',
+              'freeTokens',
+              'dailyQuotaLimit',
+              'lastQuotaResetDate',
               'createdAt',
               'updatedAt'
           ])
           && incoming().userId == existing().userId
           && incoming().email == existing().email
           && incoming().createdAt == existing().createdAt
+          && (!('dailyQuotaLimit' in existing()) || incoming().dailyQuotaLimit == existing().dailyQuotaLimit)
           && incoming().diff(existing()).affectedKeys().hasOnly([
               'fullName',
               'organization',
               'preferredTargetLanguage',
               'registrationCompleted',
               'photoUrl',
+              'savedGlossary',
+              'freeTokens',
+              'lastQuotaResetDate',
               'updatedAt'
           ]);
 
       allow delete: if isOwner(userId) && isValidId(userId);
+
+      // =======================================================================
+      // Private Per-User Translation History
+      // =======================================================================
+      match /translations/{translationId} {
+        allow get, list: if isOwner(userId) && isValidId(userId);
+
+        allow create: if isOwner(userId)
+            && isValidId(userId)
+            && isValidId(translationId)
+            && isValidTranslationRecord(incoming())
+            && incoming().keys().hasAll([
+                'userId',
+                'fileName',
+                'sourceLanguage',
+                'targetLanguage',
+                'pageCount',
+                'translatedPageRange',
+                'translatedText',
+                'createdAt'
+            ])
+            && incoming().keys().hasOnly([
+                'userId',
+                'fileName',
+                'sourceLanguage',
+                'targetLanguage',
+                'pageCount',
+                'translatedPageRange',
+                'translatedText',
+                'preservedNouns',
+                'favorite',
+                'createdAt'
+            ]);
+
+        allow update: if isOwner(userId)
+            && isValidId(userId)
+            && isValidId(translationId)
+            && incoming().userId == existing().userId
+            && incoming().createdAt == existing().createdAt
+            && incoming().diff(existing()).affectedKeys().hasOnly(['favorite'])
+            && incoming().favorite is bool;
+
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(translationId);
+      }
     }
   }
 }

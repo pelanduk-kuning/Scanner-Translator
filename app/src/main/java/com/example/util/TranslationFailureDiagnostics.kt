@@ -156,7 +156,7 @@ object TranslationFailureDiagnostics {
                 TranslationFailureCategory.AUTHENTICATION_REQUIRED,
                 "Verifikasi Akses AI Gagal",
                 "Permintaan terjemahan ${pagePrefix}ditolak oleh verifikasi sesi akun Google atau keamanan aplikasi.",
-                "Buka menu Profil di kanan atas, ketuk 'Verifikasi Koneksi', atau masuk ulang dengan akun Google Mail Anda."
+                "Buka menu Profil di kanan atas, lalu ganti akun atau masuk ulang dengan akun Google Mail Anda."
             )
 
             isUnsupportedLanguageError(lower) -> Quad(

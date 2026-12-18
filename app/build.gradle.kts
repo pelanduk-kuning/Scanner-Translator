@@ -21,8 +21,10 @@ android {
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
-    // Menyediakan default_web_client_id agar kompilasi berhasil meski tanpa google-services.json
-    resValue("string", "default_web_client_id", "000000000000-placeholder.apps.googleusercontent.com")
+    if (!file("google-services.json").exists()) {
+      // Menyediakan default_web_client_id agar kompilasi berhasil meski tanpa google-services.json
+      resValue("string", "default_web_client_id", "000000000000-placeholder.apps.googleusercontent.com")
+    }
   }
 
   signingConfigs {

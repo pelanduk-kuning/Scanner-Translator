@@ -2,9 +2,14 @@ package com.example.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.DailyTokenQuotaManager
+import com.example.data.DailyTokenQuotaState
 import com.example.data.UserAccountRepository
 import com.example.model.UserAccount
 import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -34,7 +39,8 @@ class AccountViewModel(
     private val authEmail: String,
     private val authDisplayName: String,
     private val authPhotoUrl: String?,
-    private val repository: UserAccountRepository
+    private val repository: UserAccountRepository,
+    private val quotaManager: DailyTokenQuotaManager? = null
 ) : ViewModel() {
 
     private val retryTrigger = MutableStateFlow(0)
@@ -57,6 +63,9 @@ class AccountViewModel(
                 .catch { throwable ->
                     val firestoreException = (throwable as? FirebaseFirestoreException)
                         ?: (throwable.cause as? FirebaseFirestoreException)
+                    if (throwable is CancellationException && firestoreException == null) {
+                        throw throwable
+                    }
                     val friendlyMessage = when (firestoreException?.code) {
                         FirebaseFirestoreException.Code.PERMISSION_DENIED ->
                             "Akses data akun ditolak. Silakan masuk ulang dengan akun Google Anda."
@@ -165,9 +174,43 @@ class AccountViewModel(
             _isSaving.value = false
             result.onSuccess {
                 refreshDailyQuota()
-                _actionSuccess.value = "Registrasi akun Google Mail berhasil disimpan!"
+                val bonusAwarded = quotaManager?.let { manager ->
+                    withContext(Dispatchers.IO) {
+                        manager.setActiveAccount(userId, authEmail)
+                        manager.grantRegistrationBonus(userId)
+                    }
+                } == true
+                _actionSuccess.value = if (bonusAwarded) {
+                    val bonusText = DailyTokenQuotaState.formatTokenCount(
+                        DailyTokenQuotaManager.REGISTRATION_BONUS_TOKENS
+                    )
+                    "Registrasi berhasil! +$bonusText token bonus telah ditambahkan."
+                } else {
+                    "Registrasi akun Google Mail berhasil disimpan!"
+                }
             }.onFailure { error ->
                 _actionError.value = error.localizedMessage ?: "Gagal menyimpan registrasi akun."
+            }
+        }
+    }
+
+    fun saveCloudGlossary(glossary: String) {
+        if (_isSaving.value) return
+        viewModelScope.launch {
+            _isSaving.value = true
+            _actionError.value = null
+            _actionSuccess.value = null
+
+            val result = repository.updateSavedGlossary(glossary)
+            _isSaving.value = false
+            result.onSuccess {
+                _actionSuccess.value = if (glossary.isBlank()) {
+                    "Daftar istilah khusus cloud dikosongkan."
+                } else {
+                    "Istilah khusus berhasil disimpan ke akun Google Anda."
+                }
+            }.onFailure { error ->
+                _actionError.value = error.localizedMessage ?: "Gagal menyimpan istilah khusus."
             }
         }
     }

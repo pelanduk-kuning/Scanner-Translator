@@ -89,7 +89,9 @@ class HistoryViewModel(
                 translatedPageRange = translatedPageRange,
                 translatedText = translatedText,
                 preservedNouns = preservedNouns
-            )
+            ).onFailure { err ->
+                _feedbackMessage.value = "Riwayat cloud belum tersimpan: ${err.localizedMessage ?: "Periksa koneksi internet."}"
+            }
         }
     }
 

@@ -1,12 +1,14 @@
 package com.example.data
 
 import android.content.Context
+import android.content.SharedPreferences
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.tasks.await
 import org.json.JSONObject
 
@@ -79,8 +81,18 @@ object ClientFirestoreManager {
     }
 
     fun getOrInitFirestore(context: Context, config: ClientFirebaseConfig): FirebaseFirestore {
-        val existing = FirebaseApp.getApps(context).firstOrNull { it.name == SECONDARY_APP_NAME }
-        existing?.delete()
+        val appContext = context.applicationContext
+        val existing = FirebaseApp.getApps(appContext).firstOrNull { it.name == SECONDARY_APP_NAME }
+        if (existing != null) {
+            val opts = existing.options
+            val matches = opts.projectId == config.projectId &&
+                opts.apiKey == config.apiKey &&
+                opts.applicationId == config.appId
+            if (matches) {
+                return FirebaseFirestore.getInstance(existing)
+            }
+            existing.delete()
+        }
 
         val builder = FirebaseOptions.Builder()
             .setProjectId(config.projectId)
@@ -91,7 +103,7 @@ object ClientFirestoreManager {
         config.messagingSenderId?.let { builder.setGcmSenderId(it) }
 
         val app = FirebaseApp.initializeApp(
-            context.applicationContext,
+            appContext,
             builder.build(),
             SECONDARY_APP_NAME
         )
@@ -127,6 +139,8 @@ object ClientFirestoreManager {
                     reason = "Gagal terhubung (${e.code.name})."
                 )
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             FirestoreConnectResult.Failed("Terjadi kesalahan saat menginisialisasi koneksi Firestore.")
         }
@@ -163,11 +177,21 @@ object ClientFirestoreManager {
         FirebaseApp.getApps(context).firstOrNull { it.name == SECONDARY_APP_NAME }?.delete()
     }
 
-    private fun encryptedPrefs(context: Context) =
+    private fun encryptedPrefs(context: Context): SharedPreferences {
+        val appContext = context.applicationContext
+        return try {
+            createEncryptedPrefs(appContext)
+        } catch (_: Exception) {
+            appContext.deleteSharedPreferences(PREFS_FILE_NAME)
+            createEncryptedPrefs(appContext)
+        }
+    }
+
+    private fun createEncryptedPrefs(appContext: Context): SharedPreferences =
         EncryptedSharedPreferences.create(
-            context.applicationContext,
+            appContext,
             PREFS_FILE_NAME,
-            MasterKey.Builder(context.applicationContext)
+            MasterKey.Builder(appContext)
                 .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
                 .build(),
             EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,

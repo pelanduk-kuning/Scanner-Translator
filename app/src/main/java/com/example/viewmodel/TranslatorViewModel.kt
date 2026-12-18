@@ -11,9 +11,16 @@ import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.ai.GeminiPdfTranslatorRepository
+import com.example.ai.GoogleMtTranslationEngine
+import com.example.data.DailyTokenQuotaManager
+import com.example.data.DailyTokenQuotaState
 import com.example.data.UserAccountRepository
+import com.example.model.CompletedTranslationPayload
+import com.example.model.DocumentInsightSummary
+import com.example.model.DocumentQaEntry
 import com.example.model.LoadedPdfDocument
 import com.example.model.LogLevel
+import com.example.model.PageTranslationResult
 import com.example.model.PreviewMode
 import com.example.model.ProcessLogEntry
 import com.example.model.SOURCE_LANGUAGES
@@ -21,21 +28,40 @@ import com.example.model.ScanFilterType
 import com.example.model.ScannedPageItem
 import com.example.model.StudioDestination
 import com.example.model.TARGET_LANGUAGES
+import com.example.model.TranslationEngineMode
 import com.example.model.TranslationStatus
+import com.example.model.TranslationTone
 import com.example.pdf.PdfEngine
 import com.example.scanner.ImageEnhancer
+import com.example.util.NetworkConnectivityMonitor
+import com.example.util.TranslationFailureDiagnostics
+import com.example.util.TranslationFailureInfo
+import com.example.util.TranslationFailureNotifier
+import com.example.util.ValidationResult
+import com.example.util.parseGlossaryRules
+import com.example.util.validateGlossary
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
+import kotlin.math.max
+import kotlin.math.roundToInt
 
 private const val TAG = "TranslatorViewModel"
 private const val MAX_FILE_BYTES = 225L * 1024L * 1024L
@@ -45,10 +71,19 @@ data class TranslatorUiState(
     val currentPageIndex: Int = 0,
     val originalPageBitmap: Bitmap? = null,
     val translatedPageBitmap: Bitmap? = null,
+    val currentTranslatedText: String = "",
     val translatedPageCount: Int = 0,
+    val pageRangeStart: Int = 1,
+    val pageRangeEnd: Int = 1,
     val preservedNouns: List<String> = emptyList(),
     val sourceLanguage: String = SOURCE_LANGUAGES.first().code,
     val targetLanguage: String = TARGET_LANGUAGES.first().code,
+    val translationEngineMode: TranslationEngineMode = TranslationEngineMode.SMART_HYBRID,
+    val isDeviceOnline: Boolean = true,
+    val dailyQuota: DailyTokenQuotaState = DailyTokenQuotaState(
+        dateKey = DailyTokenQuotaManager.currentDateKey()
+    ),
+    val translationTone: TranslationTone = TranslationTone.TECHNICAL,
     val glossaryText: String = "",
     val preserveNouns: Boolean = true,
     val preserveLayout: Boolean = true,
@@ -57,9 +92,17 @@ data class TranslatorUiState(
     val activeDestination: StudioDestination = StudioDestination.SETUP,
     val zoomScale: Float = 1.0f,
     val translationStatus: TranslationStatus = TranslationStatus.Idle,
+    val isRetranslatingSinglePage: Boolean = false,
     val logs: List<ProcessLogEntry> = emptyList(),
     val exportedPdfFile: File? = null,
-    // Kuota token gratis
+    val lastCompletedRecord: CompletedTranslationPayload? = null,
+    val documentSummary: DocumentInsightSummary? = null,
+    val isGeneratingSummary: Boolean = false,
+    val summaryError: String? = null,
+    val qaEntries: List<DocumentQaEntry> = emptyList(),
+    val isAnsweringQuestion: Boolean = false,
+    val qaError: String? = null,
+    // Compatibility field for token badge / Firestore quota sync
     val remainingTokens: Int = UserAccountRepository.INITIAL_FREE_TOKENS,
     // Scanner state
     val isScannerOpen: Boolean = false,
@@ -68,33 +111,79 @@ data class TranslatorUiState(
     val activeScanFilter: ScanFilterType = ScanFilterType.ORIGINAL,
     val isProcessingScanCapture: Boolean = false,
     val isCompilingScanPdf: Boolean = false,
+    val scannerErrorMessage: String? = null,
+    // Failure & glossary validation state
+    val lastTranslationFailure: TranslationFailureInfo? = null,
+    val lastGlossaryValidation: ValidationResult? = null,
     // Transient snackbar message
     val userMessage: String? = null
 )
 
 class TranslatorViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val repository = GeminiPdfTranslatorRepository()
-    private val userAccountRepository = UserAccountRepository(application.applicationContext)
-    private val appContext = application.applicationContext
+    enum class TranslationRouteDecision {
+        GEMINI_AI,
+        GOOGLE_MT_OFFLINE,
+        GOOGLE_MT_QUOTA_EXHAUSTED,
+        GOOGLE_MT_MANUAL
+    }
 
-    private val _uiState = MutableStateFlow(TranslatorUiState())
+    private val appContext = application.applicationContext
+    private val repository by lazy { GeminiPdfTranslatorRepository() }
+    private val googleMtEngine by lazy { GoogleMtTranslationEngine() }
+    private val quotaManager by lazy { DailyTokenQuotaManager.getInstance(appContext) }
+    private val userAccountRepository by lazy { UserAccountRepository(appContext) }
+
+    private val _uiState = MutableStateFlow(
+        TranslatorUiState(
+            isDeviceOnline = NetworkConnectivityMonitor.isNetworkAvailable(appContext),
+            dailyQuota = DailyTokenQuotaManager.getInstance(appContext).quotaState.value
+        )
+    )
     val uiState: StateFlow<TranslatorUiState> = _uiState.asStateFlow()
 
     private val originalBitmapCache = mutableMapOf<Int, Bitmap>()
     private val translatedBitmapCache = mutableMapOf<Int, Bitmap>()
+    private val translatedTextCache = mutableMapOf<Int, String>()
 
     private var activeTranslationJob: Job? = null
+    private var activeRetranslateJob: Job? = null
     private var activeLoadJob: Job? = null
     private var activePageJob: Job? = null
+    private var activeSummaryJob: Job? = null
+    private var activeQaJob: Job? = null
+    private var prefetchJob: Job? = null
 
     init {
+        viewModelScope.launch {
+            quotaManager.quotaState.collect { quota ->
+                _uiState.update { it.copy(dailyQuota = quota) }
+            }
+        }
+        viewModelScope.launch {
+            NetworkConnectivityMonitor.observeOnlineStatus(appContext)
+                .flowOn(Dispatchers.IO)
+                .collect { online ->
+                    _uiState.update { it.copy(isDeviceOnline = online) }
+                    if (online) {
+                        prefetchGoogleMtModelsInBackground()
+                    }
+                }
+        }
+        refreshDailyQuota()
         syncUserQuota()
     }
 
-    /**
-     * Sinkronisasi & reset kuota harian otomatis saat ViewModel dimuat atau setelah login.
-     */
+    fun refreshDailyQuota() {
+        val renewed = quotaManager.refreshIfNewDay()
+        _uiState.update { it.copy(dailyQuota = quotaManager.quotaState.value) }
+        if (renewed) {
+            _uiState.update {
+                it.copy(userMessage = "Kuota token harian Gemini AI diperbarui otomatis (100.000 token).")
+            }
+        }
+    }
+
     fun syncUserQuota() {
         viewModelScope.launch {
             userAccountRepository.checkAndResetDailyQuota().onSuccess { balance ->
@@ -103,22 +192,18 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    /**
-     * Pembungkus pengecekan saldo kuota sebelum memproses foto scanner atau halaman PDF.
-     */
-    private suspend fun verifyQuotaBeforeProcessing(requiredTokens: Int): Boolean {
-        val cost = requiredTokens.coerceAtLeast(1)
-        val latestBalance = userAccountRepository.checkAndResetDailyQuota()
-            .getOrDefault(_uiState.value.remainingTokens)
-
-        _uiState.update { it.copy(remainingTokens = latestBalance) }
-
-        if (latestBalance < cost) {
-            val msg = "Kuota token gratis tidak mencukupi (Sisa: $latestBalance, Dibutuhkan: $cost). Silakan coba lagi besok."
-            _uiState.update { it.copy(userMessage = msg) }
-            return false
+    private fun prefetchGoogleMtModelsInBackground() {
+        val snapshot = _uiState.value
+        if (!snapshot.isDeviceOnline) return
+        prefetchJob?.cancel()
+        prefetchJob = viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                googleMtEngine.prefetchOfflineModels(
+                    sourceLang = snapshot.sourceLanguage,
+                    targetLang = snapshot.targetLanguage
+                )
+            }
         }
-        return true
     }
 
     fun consumeUserMessage() {
@@ -127,6 +212,28 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
 
     fun showTransientMessage(message: String) {
         _uiState.update { it.copy(userMessage = message) }
+    }
+
+    fun clearScannerError() {
+        _uiState.update { it.copy(scannerErrorMessage = null) }
+    }
+
+    fun dismissTranslationFailure() {
+        TranslationFailureNotifier.cancelFailureNotification(appContext)
+        _uiState.update { state ->
+            state.copy(
+                lastTranslationFailure = null,
+                translationStatus = if (state.translationStatus is TranslationStatus.Error) {
+                    TranslationStatus.Idle
+                } else {
+                    state.translationStatus
+                }
+            )
+        }
+    }
+
+    fun consumeCompletedRecord() {
+        _uiState.update { it.copy(lastCompletedRecord = null) }
     }
 
     fun setDestination(destination: StudioDestination) {
@@ -138,27 +245,67 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun updateSourceLanguage(code: String) {
-        _uiState.update { it.copy(sourceLanguage = code) }
+        _uiState.update { state ->
+            if (code != "Auto-Detect" && code == state.targetLanguage) {
+                val swappedTarget = if (state.sourceLanguage != "Auto-Detect" && state.sourceLanguage != code) {
+                    state.sourceLanguage
+                } else {
+                    TARGET_LANGUAGES.firstOrNull { it.code != code }?.code ?: state.targetLanguage
+                }
+                state.copy(sourceLanguage = code, targetLanguage = swappedTarget)
+            } else {
+                state.copy(sourceLanguage = code)
+            }
+        }
+        prefetchGoogleMtModelsInBackground()
     }
 
     fun updateTargetLanguage(code: String) {
-        _uiState.update { it.copy(targetLanguage = code) }
+        _uiState.update { state ->
+            if (state.sourceLanguage != "Auto-Detect" && code == state.sourceLanguage) {
+                state.copy(sourceLanguage = state.targetLanguage, targetLanguage = code)
+            } else {
+                state.copy(targetLanguage = code)
+            }
+        }
+        prefetchGoogleMtModelsInBackground()
     }
 
     fun updateGlossaryText(text: String) {
         _uiState.update { it.copy(glossaryText = text) }
     }
 
-    fun setPreserveNouns(enabled: Boolean) {
-        _uiState.update { it.copy(preserveNouns = enabled) }
+    // Locked automatically per product specification: SMART_HYBRID, TECHNICAL, and all preservation flags ON.
+    fun updateTranslationEngineMode(@Suppress("UNUSED_PARAMETER") mode: TranslationEngineMode) {
+        _uiState.update { it.copy(translationEngineMode = TranslationEngineMode.SMART_HYBRID) }
     }
 
-    fun setPreserveLayout(enabled: Boolean) {
-        _uiState.update { it.copy(preserveLayout = enabled) }
+    fun updateTranslationTone(@Suppress("UNUSED_PARAMETER") tone: TranslationTone) {
+        _uiState.update { it.copy(translationTone = TranslationTone.TECHNICAL) }
     }
 
-    fun setPreserveTypography(enabled: Boolean) {
-        _uiState.update { it.copy(preserveTypography = enabled) }
+    fun setPreserveNouns(@Suppress("UNUSED_PARAMETER") enabled: Boolean) {
+        _uiState.update { it.copy(preserveNouns = true) }
+    }
+
+    fun setPreserveLayout(@Suppress("UNUSED_PARAMETER") enabled: Boolean) {
+        _uiState.update { it.copy(preserveLayout = true) }
+    }
+
+    fun setPreserveTypography(@Suppress("UNUSED_PARAMETER") enabled: Boolean) {
+        _uiState.update { it.copy(preserveTypography = true) }
+    }
+
+    fun updatePageRange(startPage: Int, endPage: Int) {
+        val total = _uiState.value.loadedDocument?.pageCount?.coerceAtLeast(1) ?: 1
+        val clampedStart = startPage.coerceIn(1, total)
+        val clampedEnd = endPage.coerceIn(clampedStart, total)
+        _uiState.update {
+            it.copy(
+                pageRangeStart = clampedStart,
+                pageRangeEnd = clampedEnd
+            )
+        }
     }
 
     fun zoomIn() {
@@ -173,12 +320,29 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
         _uiState.update { it.copy(zoomScale = 1.0f) }
     }
 
-    fun loadPdfFromUri(uri: Uri) {
+    fun updateCurrentPageTranslatedText(newText: String) {
+        val pageIdx = _uiState.value.currentPageIndex
+        translatedTextCache[pageIdx] = newText
+        _uiState.update { it.copy(currentTranslatedText = newText) }
+    }
+
+    fun handleIncomingSharedMedia(uris: List<Uri>, isPdf: Boolean) {
+        if (uris.isEmpty()) return
+        if (isPdf) {
+            loadPdfFromUri(uris.first(), loadedMessage = "Dokumen PDF bersama berhasil dibuka.")
+        } else {
+            importGalleryImagesAndAutoTranslate(uris)
+        }
+    }
+
+    fun loadPdfFromUri(uri: Uri, loadedMessage: String? = null) {
         activeLoadJob?.cancel()
         activeLoadJob = viewModelScope.launch {
+            TranslationFailureNotifier.cancelFailureNotification(appContext)
             _uiState.update {
                 it.copy(
                     translationStatus = TranslationStatus.LoadingDocument,
+                    lastTranslationFailure = null,
                     userMessage = null
                 )
             }
@@ -206,16 +370,24 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
                     return@launch
                 }
                 loadLocalPdfFile(cachedFile, fileName)
+                if (!loadedMessage.isNullOrBlank()) {
+                    _uiState.update { it.copy(userMessage = loadedMessage) }
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to load PDF from Uri", e)
+                val failure = TranslationFailureDiagnostics.diagnose(
+                    throwable = e,
+                    stageLabel = "Membuka berkas PDF",
+                    isDeviceOnline = NetworkConnectivityMonitor.isNetworkAvailable(appContext)
+                )
+                TranslationFailureNotifier.notifyFailure(appContext, failure)
                 _uiState.update {
                     it.copy(
-                        translationStatus = TranslationStatus.Error(
-                            e.localizedMessage ?: "Gagal membuka file PDF."
-                        ),
-                        userMessage = "Gagal membuka PDF: ${e.localizedMessage ?: "Format tidak valid"}"
+                        lastTranslationFailure = failure,
+                        translationStatus = TranslationStatus.Error(failure.causeSummary, failure),
+                        userMessage = "${failure.title} (${failure.errorCode})"
                     )
                 }
             }
@@ -225,7 +397,12 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
     fun loadSamplePdf() {
         activeLoadJob?.cancel()
         activeLoadJob = viewModelScope.launch {
-            _uiState.update { it.copy(translationStatus = TranslationStatus.LoadingDocument) }
+            _uiState.update {
+                it.copy(
+                    translationStatus = TranslationStatus.LoadingDocument,
+                    lastTranslationFailure = null
+                )
+            }
             try {
                 val sampleFile = PdfEngine.createSamplePdf(appContext)
                 loadLocalPdfFile(sampleFile, sampleFile.name)
@@ -236,9 +413,16 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to generate sample PDF", e)
+                val failure = TranslationFailureDiagnostics.diagnose(
+                    throwable = e,
+                    stageLabel = "Membuat contoh PDF",
+                    isDeviceOnline = NetworkConnectivityMonitor.isNetworkAvailable(appContext)
+                )
+                TranslationFailureNotifier.notifyFailure(appContext, failure)
                 _uiState.update {
                     it.copy(
-                        translationStatus = TranslationStatus.Error("Gagal membuat contoh PDF.")
+                        lastTranslationFailure = failure,
+                        translationStatus = TranslationStatus.Error(failure.causeSummary, failure)
                     )
                 }
             }
@@ -266,11 +450,20 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
             it.copy(
                 loadedDocument = doc,
                 currentPageIndex = 0,
+                pageRangeStart = 1,
+                pageRangeEnd = pageCount,
                 originalPageBitmap = firstPage,
                 translatedPageBitmap = null,
+                currentTranslatedText = "",
                 translatedPageCount = 0,
                 preservedNouns = emptyList(),
                 exportedPdfFile = null,
+                documentSummary = null,
+                summaryError = null,
+                qaEntries = emptyList(),
+                qaError = null,
+                lastTranslationFailure = null,
+                lastGlossaryValidation = null,
                 logs = listOf(
                     ProcessLogEntry(
                         id = UUID.randomUUID().toString(),
@@ -285,20 +478,34 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
 
     fun removeDocument() {
         activeTranslationJob?.cancel()
+        activeRetranslateJob?.cancel()
         activeLoadJob?.cancel()
         activePageJob?.cancel()
+        activeSummaryJob?.cancel()
+        activeQaJob?.cancel()
+        TranslationFailureNotifier.cancelFailureNotification(appContext)
         clearPageCaches()
         _uiState.update {
             it.copy(
                 loadedDocument = null,
                 currentPageIndex = 0,
+                pageRangeStart = 1,
+                pageRangeEnd = 1,
                 originalPageBitmap = null,
                 translatedPageBitmap = null,
+                currentTranslatedText = "",
                 translatedPageCount = 0,
                 preservedNouns = emptyList(),
                 exportedPdfFile = null,
+                documentSummary = null,
+                summaryError = null,
+                qaEntries = emptyList(),
+                qaError = null,
+                lastTranslationFailure = null,
+                lastGlossaryValidation = null,
                 logs = emptyList(),
                 translationStatus = TranslationStatus.Idle,
+                isRetranslatingSinglePage = false,
                 activeDestination = StudioDestination.SETUP
             )
         }
@@ -312,18 +519,21 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
         activePageJob?.cancel()
         activePageJob = viewModelScope.launch {
             try {
-                val origBmp = originalBitmapCache[safeIdx] ?: PdfEngine.renderPageBitmap(doc.file, safeIdx).also {
-                    if (_uiState.value.loadedDocument?.file == doc.file) {
-                        originalBitmapCache[safeIdx] = it
+                val origBmp = originalBitmapCache[safeIdx]?.takeIf { !it.isRecycled }
+                    ?: PdfEngine.renderPageBitmap(doc.file, safeIdx).also {
+                        if (_uiState.value.loadedDocument?.file == doc.file) {
+                            originalBitmapCache[safeIdx] = it
+                        }
                     }
-                }
                 if (_uiState.value.loadedDocument?.file != doc.file) return@launch
-                val transBmp = translatedBitmapCache[safeIdx]
+                val transBmp = translatedBitmapCache[safeIdx]?.takeIf { !it.isRecycled }
+                val transText = translatedTextCache[safeIdx].orEmpty()
                 _uiState.update {
                     it.copy(
                         currentPageIndex = safeIdx,
                         originalPageBitmap = origBmp,
-                        translatedPageBitmap = transBmp
+                        translatedPageBitmap = transBmp,
+                        currentTranslatedText = transText
                     )
                 }
             } catch (e: CancellationException) {
@@ -337,115 +547,185 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    fun translateDocument() {
+    fun translateDocument(preferGeminiWithAutoFallback: Boolean = false) {
         val snapshot = _uiState.value
         val doc = snapshot.loadedDocument ?: return
         if (snapshot.translationStatus is TranslationStatus.Translating) return
 
         activeTranslationJob?.cancel()
         activeTranslationJob = viewModelScope.launch {
-            // 1. Cek dan potong kuota token gratis terlebih dahulu sebelum memanggil repository penerjemah
-            val tokenCost = doc.pageCount.coerceAtLeast(1)
-            val quotaResult = userAccountRepository.consumeTokens(cost = tokenCost)
-            if (quotaResult.isFailure) {
-                val quotaMsg = quotaResult.exceptionOrNull()?.message
-                    ?: "Kuota token gratis Anda habis. Kuota akan terisi ulang besok."
-                appendLog("Kuota tidak mencukupi: $quotaMsg", LogLevel.ERROR)
-                _uiState.update {
-                    it.copy(
-                        translationStatus = TranslationStatus.Error(quotaMsg),
-                        userMessage = quotaMsg
-                    )
-                }
-                return@launch
-            }
+            TranslationFailureNotifier.cancelFailureNotification(appContext)
+            quotaManager.refreshIfNewDay()
 
-            val updatedTokens = quotaResult.getOrDefault(snapshot.remainingTokens)
+            val startPage = snapshot.pageRangeStart.coerceIn(1, doc.pageCount)
+            val endPage = snapshot.pageRangeEnd.coerceIn(startPage, doc.pageCount)
+            val targetPageIndices = (startPage - 1)..(endPage - 1)
+            val totalSelected = targetPageIndices.count().coerceAtLeast(1)
+
             translatedBitmapCache.clear()
+            translatedTextCache.clear()
             val accumulatedNouns = linkedSetOf<String>()
+            var lastProcessedPageNum: Int? = null
+            var lastAttemptedEngine: String? = null
+            var lastValidation: ValidationResult? = null
 
             _uiState.update {
                 it.copy(
-                    remainingTokens = updatedTokens,
                     translatedPageBitmap = null,
+                    currentTranslatedText = "",
                     translatedPageCount = 0,
                     preservedNouns = emptyList(),
                     exportedPdfFile = null,
+                    documentSummary = null,
+                    summaryError = null,
+                    qaEntries = emptyList(),
+                    qaError = null,
+                    lastTranslationFailure = null,
+                    lastGlossaryValidation = null,
                     activeDestination = StudioDestination.PREVIEW,
                     logs = listOf(
                         ProcessLogEntry(
                             id = UUID.randomUUID().toString(),
-                            message = "Memulai terjemahan presisi tata letak ke ${snapshot.targetLanguage} (-$tokenCost token, sisa: $updatedTokens)...",
+                            message = "Memulai terjemahan presisi teknis (Hal. $startPage–$endPage) ke ${snapshot.targetLanguage}...",
                             level = LogLevel.ACCENT
                         )
                     ),
                     translationStatus = TranslationStatus.Translating(
                         currentPage = 1,
-                        totalPages = doc.pageCount,
+                        totalPages = totalSelected,
                         progressFraction = 0.05f,
-                        statusMessage = "Menyiapkan halaman 1 dari ${doc.pageCount}..."
+                        statusMessage = "Menyiapkan halaman $startPage dari $endPage..."
                     )
                 )
             }
 
             try {
-                for (pageIdx in 0 until doc.pageCount) {
-                    val pageNum = pageIdx + 1
-                    appendLog("Halaman $pageNum/${doc.pageCount}: Merender kanvas & menganalisis layout...", LogLevel.INFO)
+                // Batch-render any uncached target pages in a single PdfRenderer session
+                val missingPageIndices = targetPageIndices.filter { idx ->
+                    originalBitmapCache[idx]?.takeIf { !it.isRecycled } == null
+                }
+                if (missingPageIndices.isNotEmpty()) {
+                    val renderedBatch = PdfEngine.renderPageBitmaps(doc.file, missingPageIndices)
+                    renderedBatch.forEach { (idx, bmp) -> originalBitmapCache[idx] = bmp }
+                }
 
-                    _uiState.update {
-                        it.copy(
-                            translationStatus = TranslationStatus.Translating(
-                                currentPage = pageNum,
-                                totalPages = doc.pageCount,
-                                progressFraction = (pageIdx.toFloat() / doc.pageCount.toFloat()).coerceAtLeast(0.08f),
-                                statusMessage = "Menganalisis & menerjemahkan halaman $pageNum..."
-                            )
-                        )
-                    }
+                // Process up to 3 pages concurrently (vision upload + Gemini inference + bitmap reconstruction)
+                val concurrencyLimit = if (totalSelected > 1) 3 else 1
+                val semaphore = Semaphore(concurrencyLimit)
+                val stateMutex = Mutex()
+                var processedCount = 0
 
-                    val origBitmap = originalBitmapCache[pageIdx]
-                        ?: PdfEngine.renderPageBitmap(doc.file, pageIdx).also { originalBitmapCache[pageIdx] = it }
+                coroutineScope {
+                    targetPageIndices.map { pageIdx ->
+                        async {
+                            semaphore.withPermit {
+                                val pageNum = pageIdx + 1
+                                try {
+                                    val origBitmap = stateMutex.withLock {
+                                        originalBitmapCache[pageIdx]?.takeIf { !it.isRecycled }
+                                    } ?: PdfEngine.renderPageBitmap(doc.file, pageIdx).also { bmp ->
+                                        stateMutex.withLock { originalBitmapCache[pageIdx] = bmp }
+                                    }
 
-                    val pageResult = repository.translatePage(
-                        pageIndex = pageIdx,
-                        pageBitmap = origBitmap,
-                        sourceLang = snapshot.sourceLanguage,
-                        targetLang = snapshot.targetLanguage,
-                        customGlossary = snapshot.glossaryText,
-                        preserveNouns = snapshot.preserveNouns,
-                        preserveLayout = snapshot.preserveLayout,
-                        preserveTypography = snapshot.preserveTypography
-                    )
+                                    val currentFrac = stateMutex.withLock {
+                                        (processedCount.toFloat() / totalSelected.toFloat()).coerceAtLeast(0.10f)
+                                    }
 
-                    pageResult.preservedNouns.forEach { accumulatedNouns.add(it) }
-                    appendLog(
-                        "Halaman $pageNum: ${pageResult.blocks.size} blok teks diterjemahkan; ${pageResult.preservedNouns.size} kata benda dipertahankan.",
-                        LogLevel.ACCENT
-                    )
+                                    val (pageResult, usedEngineLabel) = translateSinglePageWithRouting(
+                                        pageIdx = pageIdx,
+                                        pageNum = pageNum,
+                                        totalSelected = totalSelected,
+                                        progressFraction = currentFrac,
+                                        pageBitmap = origBitmap,
+                                        snapshot = snapshot,
+                                        preferGeminiWithAutoFallback = preferGeminiWithAutoFallback
+                                    )
 
-                    val reconstructed = PdfEngine.reconstructTranslatedPage(
-                        originalBitmap = origBitmap,
-                        blocks = pageResult.blocks,
-                        preserveLayout = snapshot.preserveLayout,
-                        preserveTypography = snapshot.preserveTypography
-                    )
-                    translatedBitmapCache[pageIdx] = reconstructed
+                                    val sourcePageText = pageResult.blocks.joinToString("\n") { it.originalText.trim() }.trim()
+                                    val translatedPageText = pageResult.blocks.joinToString("\n") { it.translatedText.trim() }.trim()
 
-                    _uiState.update { state ->
-                        state.copy(
-                            translatedPageCount = translatedBitmapCache.size,
-                            preservedNouns = accumulatedNouns.toList(),
-                            originalPageBitmap = if (state.currentPageIndex == pageIdx) origBitmap else state.originalPageBitmap,
-                            translatedPageBitmap = if (state.currentPageIndex == pageIdx) reconstructed else state.translatedPageBitmap,
-                            translationStatus = TranslationStatus.Translating(
-                                currentPage = pageNum,
-                                totalPages = doc.pageCount,
-                                progressFraction = pageNum.toFloat() / doc.pageCount.toFloat(),
-                                statusMessage = "Halaman $pageNum selesai direkonstruksi"
-                            )
-                        )
-                    }
+                                    // Validate glossary & protected terms on translated output
+                                    val parsedRules = parseGlossaryRules(
+                                        customGlossary = snapshot.glossaryText,
+                                        preservedNouns = pageResult.preservedNouns
+                                    )
+                                    val pageValidation = if (parsedRules.protectedTerms.isNotEmpty() || parsedRules.glossaryMap.isNotEmpty()) {
+                                        validateGlossary(
+                                            sourceText = sourcePageText,
+                                            translatedText = translatedPageText,
+                                            protectedTerms = parsedRules.protectedTerms,
+                                            glossaryMap = parsedRules.glossaryMap,
+                                            location = "page_$pageNum"
+                                        )
+                                    } else {
+                                        null
+                                    }
+
+                                    val reconstructed = PdfEngine.reconstructTranslatedPage(
+                                        originalBitmap = origBitmap,
+                                        blocks = pageResult.blocks,
+                                        preserveLayout = true,
+                                        preserveTypography = true
+                                    )
+
+                                    stateMutex.withLock {
+                                        lastAttemptedEngine = usedEngineLabel
+                                        pageResult.preservedNouns.forEach { accumulatedNouns.add(it) }
+                                        translatedTextCache[pageIdx] = translatedPageText
+                                        translatedBitmapCache[pageIdx] = reconstructed
+                                        if (pageValidation != null) {
+                                            lastValidation = pageValidation
+                                            if (pageValidation.status == "REVISE") {
+                                                appendLog(
+                                                    "Validasi istilah hal. $pageNum: ${pageValidation.violations.size} istilah perlu ditinjau.",
+                                                    LogLevel.INFO
+                                                )
+                                            }
+                                        }
+                                        appendLog(
+                                            "Hal. $pageNum ($usedEngineLabel): ${pageResult.blocks.size} blok diterjemahkan; ${pageResult.preservedNouns.size} istilah dipertahankan.",
+                                            LogLevel.ACCENT
+                                        )
+                                        processedCount++
+                                        val completedNow = processedCount
+                                        val nounsSnapshot = accumulatedNouns.toList()
+                                        val validationSnapshot = lastValidation
+
+                                        _uiState.update { state ->
+                                            val isCurrent = state.currentPageIndex == pageIdx
+                                            state.copy(
+                                                translatedPageCount = translatedBitmapCache.size,
+                                                preservedNouns = nounsSnapshot,
+                                                lastGlossaryValidation = validationSnapshot,
+                                                originalPageBitmap = if (isCurrent) origBitmap else state.originalPageBitmap,
+                                                translatedPageBitmap = if (isCurrent) reconstructed else state.translatedPageBitmap,
+                                                currentTranslatedText = if (isCurrent) translatedPageText else state.currentTranslatedText,
+                                                translationStatus = TranslationStatus.Translating(
+                                                    currentPage = completedNow,
+                                                    totalPages = totalSelected,
+                                                    progressFraction = (completedNow.toFloat() / totalSelected.toFloat()).coerceIn(0.10f, 0.96f),
+                                                    statusMessage = if (totalSelected > 1) {
+                                                        "Halaman $pageNum selesai ($completedNow/$totalSelected • $usedEngineLabel)"
+                                                    } else {
+                                                        "Halaman $pageNum selesai ($usedEngineLabel)"
+                                                    }
+                                                )
+                                            )
+                                        }
+                                    }
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    stateMutex.withLock {
+                                        if (lastProcessedPageNum == null) {
+                                            lastProcessedPageNum = pageNum
+                                        }
+                                    }
+                                    throw e
+                                }
+                            }
+                        }
+                    }.awaitAll()
                 }
 
                 appendLog("Menyusun dokumen akhir ke format PDF...", LogLevel.INFO)
@@ -456,27 +736,52 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
                     pageCount = doc.pageCount,
                     translatedPages = translatedSnapshot,
                     baseFileName = doc.fileName,
-                    targetLanguageCode = snapshot.targetLanguage
+                    targetLanguageCode = snapshot.targetLanguage,
+                    pageIndices = targetPageIndices.toList()
+                )
+
+                val fullTranslatedText = targetPageIndices
+                    .mapNotNull { idx -> translatedTextCache[idx]?.takeIf { it.isNotBlank() } }
+                    .joinToString("\n\n")
+                val rangeLabel = if (startPage == 1 && endPage == doc.pageCount) {
+                    "Semua ($totalSelected hal.)"
+                } else {
+                    "Hal. $startPage–$endPage"
+                }
+
+                val completedPayload = CompletedTranslationPayload(
+                    id = UUID.randomUUID().toString(),
+                    fileName = doc.fileName,
+                    sourceLanguage = snapshot.sourceLanguage,
+                    targetLanguage = snapshot.targetLanguage,
+                    pageCount = totalSelected,
+                    translatedPageRange = rangeLabel,
+                    translatedText = fullTranslatedText,
+                    preservedNouns = accumulatedNouns.toList()
                 )
 
                 appendLog("Selesai! Dokumen PDF hasil terjemahan siap diunduh.", LogLevel.SUCCESS)
 
+                val firstTranslatedIdx = if (_uiState.value.currentPageIndex in targetPageIndices) {
+                    _uiState.value.currentPageIndex
+                } else {
+                    targetPageIndices.first
+                }
+                val displayOrig = originalBitmapCache[firstTranslatedIdx]
+                val displayTrans = translatedBitmapCache[firstTranslatedIdx]
+                val displayText = translatedTextCache[firstTranslatedIdx].orEmpty()
+
                 _uiState.update { state ->
                     state.copy(
+                        currentPageIndex = firstTranslatedIdx,
+                        originalPageBitmap = displayOrig ?: state.originalPageBitmap,
+                        translatedPageBitmap = displayTrans,
+                        currentTranslatedText = displayText,
                         exportedPdfFile = exportedFile,
-                        translatedPageBitmap = translatedBitmapCache[state.currentPageIndex],
+                        lastCompletedRecord = completedPayload,
+                        lastGlossaryValidation = lastValidation,
                         translationStatus = TranslationStatus.Completed(exportedFile),
-                        userMessage = "Terjemahan selesai (${doc.pageCount} halaman). Sisa kuota: ${state.remainingTokens} token."
-                    )
-                }
-            } catch (e: TimeoutCancellationException) {
-                Log.e(TAG, "Translation timed out", e)
-                appendLog("Waktu tunggu Gemini AI habis. Silakan coba lagi.", LogLevel.ERROR)
-                _uiState.update {
-                    it.copy(
-                        translationStatus = TranslationStatus.Error(
-                            "Waktu proses habis. Periksa koneksi internet dan coba lagi."
-                        )
+                        userMessage = "Terjemahan selesai ($totalSelected halaman)."
                     )
                 }
             } catch (e: CancellationException) {
@@ -490,11 +795,290 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Translation failed", e)
-                val errMsg = e.localizedMessage ?: "Gagal menerjemahkan dokumen dengan Gemini AI."
-                appendLog("Error: $errMsg", LogLevel.ERROR)
+                val failure = TranslationFailureDiagnostics.diagnose(
+                    throwable = e,
+                    stageLabel = "Menerjemahkan (${snapshot.sourceLanguage} → ${snapshot.targetLanguage})",
+                    isDeviceOnline = NetworkConnectivityMonitor.isNetworkAvailable(appContext),
+                    documentName = doc.fileName,
+                    failedPageNumber = lastProcessedPageNum,
+                    totalPages = doc.pageCount,
+                    engineAttempted = lastAttemptedEngine
+                )
+                TranslationFailureNotifier.notifyFailure(appContext, failure)
+                appendLog("Gagal (${failure.errorCode}): ${failure.causeSummary}", LogLevel.ERROR)
                 _uiState.update {
-                    it.copy(translationStatus = TranslationStatus.Error(errMsg))
+                    it.copy(
+                        lastTranslationFailure = failure,
+                        translationStatus = TranslationStatus.Error(failure.causeSummary, failure),
+                        userMessage = "${failure.title} (${failure.errorCode})"
+                    )
                 }
+            }
+        }
+    }
+
+    fun retranslateCurrentPage() {
+        val snapshot = _uiState.value
+        val doc = snapshot.loadedDocument ?: return
+        if (snapshot.isRetranslatingSinglePage || snapshot.translationStatus is TranslationStatus.Translating) return
+
+        activeRetranslateJob?.cancel()
+        activeRetranslateJob = viewModelScope.launch {
+            val pageIdx = snapshot.currentPageIndex.coerceIn(0, doc.pageCount - 1)
+            val pageNum = pageIdx + 1
+            TranslationFailureNotifier.cancelFailureNotification(appContext)
+            _uiState.update {
+                it.copy(
+                    isRetranslatingSinglePage = true,
+                    lastTranslationFailure = null
+                )
+            }
+            try {
+                val origBitmap = originalBitmapCache[pageIdx]?.takeIf { !it.isRecycled }
+                    ?: PdfEngine.renderPageBitmap(doc.file, pageIdx).also { originalBitmapCache[pageIdx] = it }
+
+                val (pageResult, usedEngineLabel) = translateSinglePageWithRouting(
+                    pageIdx = pageIdx,
+                    pageNum = pageNum,
+                    totalSelected = 1,
+                    progressFraction = 0.5f,
+                    pageBitmap = origBitmap,
+                    snapshot = snapshot,
+                    preferGeminiWithAutoFallback = true
+                )
+
+                val sourcePageText = pageResult.blocks.joinToString("\n") { it.originalText.trim() }.trim()
+                val translatedPageText = pageResult.blocks.joinToString("\n") { it.translatedText.trim() }.trim()
+                translatedTextCache[pageIdx] = translatedPageText
+
+                val parsedRules = parseGlossaryRules(snapshot.glossaryText, pageResult.preservedNouns)
+                val validation = if (parsedRules.protectedTerms.isNotEmpty() || parsedRules.glossaryMap.isNotEmpty()) {
+                    validateGlossary(
+                        sourceText = sourcePageText,
+                        translatedText = translatedPageText,
+                        protectedTerms = parsedRules.protectedTerms,
+                        glossaryMap = parsedRules.glossaryMap,
+                        location = "page_$pageNum"
+                    )
+                } else {
+                    null
+                }
+
+                val reconstructed = PdfEngine.reconstructTranslatedPage(
+                    originalBitmap = origBitmap,
+                    blocks = pageResult.blocks,
+                    preserveLayout = true,
+                    preserveTypography = true
+                )
+                translatedBitmapCache[pageIdx] = reconstructed
+
+                val startPage = snapshot.pageRangeStart.coerceIn(1, doc.pageCount)
+                val endPage = snapshot.pageRangeEnd.coerceIn(startPage, doc.pageCount)
+                val exportedFile = PdfEngine.exportTranslatedPdf(
+                    context = appContext,
+                    originalPdfFile = doc.file,
+                    pageCount = doc.pageCount,
+                    translatedPages = translatedBitmapCache.toMap(),
+                    baseFileName = doc.fileName,
+                    targetLanguageCode = snapshot.targetLanguage,
+                    pageIndices = ((startPage - 1)..(endPage - 1)).toList()
+                )
+
+                val mergedNouns = (snapshot.preservedNouns + pageResult.preservedNouns).distinct()
+                appendLog("Halaman $pageNum diterjemahkan ulang ($usedEngineLabel).", LogLevel.SUCCESS)
+
+                _uiState.update { state ->
+                    state.copy(
+                        isRetranslatingSinglePage = false,
+                        translatedPageBitmap = if (state.currentPageIndex == pageIdx) reconstructed else state.translatedPageBitmap,
+                        currentTranslatedText = if (state.currentPageIndex == pageIdx) translatedPageText else state.currentTranslatedText,
+                        translatedPageCount = translatedBitmapCache.size,
+                        preservedNouns = mergedNouns,
+                        exportedPdfFile = exportedFile,
+                        lastGlossaryValidation = validation ?: state.lastGlossaryValidation,
+                        userMessage = "Halaman $pageNum berhasil diterjemahkan ulang ($usedEngineLabel)."
+                    )
+                }
+            } catch (e: CancellationException) {
+                _uiState.update { it.copy(isRetranslatingSinglePage = false) }
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to retranslate page $pageNum", e)
+                val failure = TranslationFailureDiagnostics.diagnose(
+                    throwable = e,
+                    stageLabel = "Menerjemahkan ulang halaman $pageNum",
+                    isDeviceOnline = NetworkConnectivityMonitor.isNetworkAvailable(appContext),
+                    documentName = doc.fileName,
+                    failedPageNumber = pageNum,
+                    totalPages = doc.pageCount
+                )
+                TranslationFailureNotifier.notifyFailure(appContext, failure)
+                appendLog("Gagal menerjemahkan ulang hal. $pageNum (${failure.errorCode}): ${failure.causeSummary}", LogLevel.ERROR)
+                _uiState.update {
+                    it.copy(
+                        isRetranslatingSinglePage = false,
+                        lastTranslationFailure = failure,
+                        translationStatus = TranslationStatus.Error(failure.causeSummary, failure),
+                        userMessage = "${failure.title} (${failure.errorCode})"
+                    )
+                }
+            }
+        }
+    }
+
+    private suspend fun translateSinglePageWithRouting(
+        pageIdx: Int,
+        pageNum: Int,
+        totalSelected: Int,
+        progressFraction: Float,
+        pageBitmap: Bitmap,
+        snapshot: TranslatorUiState,
+        preferGeminiWithAutoFallback: Boolean
+    ): Pair<PageTranslationResult, String> {
+        val isOnline = NetworkConnectivityMonitor.isNetworkAvailable(appContext)
+        _uiState.update { it.copy(isDeviceOnline = isOnline) }
+        val hasGeminiQuota = quotaManager.hasGeminiQuotaRemaining()
+
+        val route = resolveEngineRoute(
+            requestedMode = snapshot.translationEngineMode,
+            isOnline = isOnline,
+            hasGeminiQuota = hasGeminiQuota,
+            preferGeminiWithAutoFallback = preferGeminiWithAutoFallback
+        )
+
+        fun updateProgressMsg(msg: String) {
+            _uiState.update { state ->
+                val current = state.translationStatus
+                if (current is TranslationStatus.Translating) {
+                    state.copy(
+                        translationStatus = TranslationStatus.Translating(
+                            currentPage = max(current.currentPage, 1).coerceAtMost(totalSelected),
+                            totalPages = totalSelected,
+                            progressFraction = max(current.progressFraction, progressFraction),
+                            statusMessage = msg
+                        )
+                    )
+                } else {
+                    state
+                }
+            }
+        }
+
+        return when (route) {
+            TranslationRouteDecision.GEMINI_AI -> {
+                updateProgressMsg("Gemini AI: Menganalisis & menerjemahkan halaman $pageNum...")
+                try {
+                    val result = repository.translatePage(
+                        pageIndex = pageIdx,
+                        pageBitmap = pageBitmap,
+                        sourceLang = snapshot.sourceLanguage,
+                        targetLang = snapshot.targetLanguage,
+                        customGlossary = snapshot.glossaryText,
+                        preserveNouns = true,
+                        preserveLayout = true,
+                        preserveTypography = true,
+                        tone = TranslationTone.TECHNICAL,
+                        onTokensUsed = { tokens ->
+                            quotaManager.recordGeminiTokensUsed(tokens)
+                        }
+                    )
+                    result to "Gemini AI"
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    val isQuota = GeminiPdfTranslatorRepository.isQuotaExhaustedError(e)
+                    val isOfflineErr = !NetworkConnectivityMonitor.isNetworkAvailable(appContext) ||
+                        GeminiPdfTranslatorRepository.isNetworkOfflineError(e)
+                    val canFallbackToMt = isQuota || isOfflineErr || e is TimeoutCancellationException
+
+                    if (!canFallbackToMt) {
+                        throw e
+                    }
+
+                    if (isQuota) {
+                        quotaManager.markGeminiQuotaExhausted()
+                        appendLog(
+                            "Hal. $pageNum: Kuota Gemini AI tercapai, beralih otomatis ke Google MT (0 token).",
+                            LogLevel.INFO
+                        )
+                    } else if (isOfflineErr) {
+                        _uiState.update { it.copy(isDeviceOnline = false) }
+                        appendLog(
+                            "Hal. $pageNum: Koneksi terputus, beralih otomatis ke Google MT Offline.",
+                            LogLevel.INFO
+                        )
+                    } else {
+                        appendLog(
+                            "Hal. $pageNum: Gemini AI timeout, beralih otomatis ke Google MT.",
+                            LogLevel.INFO
+                        )
+                    }
+
+                    val mtResult = googleMtEngine.translatePageBitmap(
+                        pageIndex = pageIdx,
+                        pageBitmap = pageBitmap,
+                        sourceLang = snapshot.sourceLanguage,
+                        targetLang = snapshot.targetLanguage,
+                        customGlossary = snapshot.glossaryText,
+                        preserveNouns = true,
+                        preserveLayout = true,
+                        isOffline = isOfflineErr,
+                        onProgressStatus = ::updateProgressMsg
+                    )
+                    quotaManager.recordGoogleMtSaved(DailyTokenQuotaManager.ESTIMATED_TOKENS_SAVED_PER_PAGE)
+                    val fallbackLabel = if (isOfflineErr) "Google MT Offline" else "Google MT (Auto-Fallback)"
+                    mtResult to fallbackLabel
+                }
+            }
+
+            TranslationRouteDecision.GOOGLE_MT_OFFLINE -> {
+                appendLog("Hal. $pageNum: Perangkat offline — menggunakan Google MT Offline.", LogLevel.INFO)
+                val mtResult = googleMtEngine.translatePageBitmap(
+                    pageIndex = pageIdx,
+                    pageBitmap = pageBitmap,
+                    sourceLang = snapshot.sourceLanguage,
+                    targetLang = snapshot.targetLanguage,
+                    customGlossary = snapshot.glossaryText,
+                    preserveNouns = true,
+                    preserveLayout = true,
+                    isOffline = true,
+                    onProgressStatus = ::updateProgressMsg
+                )
+                quotaManager.recordGoogleMtSaved(DailyTokenQuotaManager.ESTIMATED_TOKENS_SAVED_PER_PAGE)
+                mtResult to "Google MT Offline"
+            }
+
+            TranslationRouteDecision.GOOGLE_MT_QUOTA_EXHAUSTED -> {
+                appendLog("Hal. $pageNum: Kuota harian Gemini penuh — beralih otomatis ke Google MT.", LogLevel.INFO)
+                val mtResult = googleMtEngine.translatePageBitmap(
+                    pageIndex = pageIdx,
+                    pageBitmap = pageBitmap,
+                    sourceLang = snapshot.sourceLanguage,
+                    targetLang = snapshot.targetLanguage,
+                    customGlossary = snapshot.glossaryText,
+                    preserveNouns = true,
+                    preserveLayout = true,
+                    isOffline = false,
+                    onProgressStatus = ::updateProgressMsg
+                )
+                quotaManager.recordGoogleMtSaved(DailyTokenQuotaManager.ESTIMATED_TOKENS_SAVED_PER_PAGE)
+                mtResult to "Google MT (Kuota AI Habis)"
+            }
+
+            TranslationRouteDecision.GOOGLE_MT_MANUAL -> {
+                val mtResult = googleMtEngine.translatePageBitmap(
+                    pageIndex = pageIdx,
+                    pageBitmap = pageBitmap,
+                    sourceLang = snapshot.sourceLanguage,
+                    targetLang = snapshot.targetLanguage,
+                    customGlossary = snapshot.glossaryText,
+                    preserveNouns = true,
+                    preserveLayout = true,
+                    isOffline = false,
+                    onProgressStatus = ::updateProgressMsg
+                )
+                quotaManager.recordGoogleMtSaved(DailyTokenQuotaManager.ESTIMATED_TOKENS_SAVED_PER_PAGE)
+                mtResult to "Google MT"
             }
         }
     }
@@ -524,6 +1108,180 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    fun exportTranslatedTextToUri(destinationUri: Uri, asWordDoc: Boolean) {
+        val snapshot = _uiState.value
+        val docName = snapshot.loadedDocument?.fileName ?: "Terjemahan"
+        val combinedText = buildCombinedTranslatedText()
+        if (combinedText.isBlank()) {
+            _uiState.update { it.copy(userMessage = "Belum ada teks terjemahan untuk diekspor.") }
+            return
+        }
+
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val content = if (asWordDoc) {
+                    val escapedTitle = escapeHtml(docName)
+                    val escapedBody = escapeHtml(combinedText).replace("\n", "<br/>")
+                    """
+                        <!DOCTYPE html>
+                        <html>
+                        <head>
+                          <meta charset="UTF-8"/>
+                          <title>$escapedTitle</title>
+                        </head>
+                        <body style="font-family: sans-serif; line-height: 1.6;">
+                          <h2>$escapedTitle (${escapeHtml(snapshot.targetLanguage)})</h2>
+                          <p>$escapedBody</p>
+                        </body>
+                        </html>
+                    """.trimIndent()
+                } else {
+                    combinedText
+                }
+
+                val outStream = appContext.contentResolver.openOutputStream(destinationUri)
+                    ?: throw IllegalStateException("Tidak dapat menulis ke berkas tujuan.")
+                outStream.use { out ->
+                    out.write(content.toByteArray(Charsets.UTF_8))
+                }
+                _uiState.update {
+                    it.copy(
+                        userMessage = if (asWordDoc) {
+                            "Dokumen Word (.doc) hasil terjemahan berhasil disimpan."
+                        } else {
+                            "Teks terjemahan (.txt) berhasil disimpan."
+                        }
+                    )
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to export translated text", e)
+                _uiState.update {
+                    it.copy(userMessage = "Gagal mengekspor teks: ${e.localizedMessage}")
+                }
+            }
+        }
+    }
+
+    fun generateDocumentSummary() {
+        val snapshot = _uiState.value
+        val fullText = buildCombinedTranslatedText()
+        if (fullText.isBlank()) {
+            _uiState.update { it.copy(summaryError = "Terjemahkan dokumen terlebih dahulu sebelum membuat ringkasan.") }
+            return
+        }
+
+        activeSummaryJob?.cancel()
+        activeSummaryJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(isGeneratingSummary = true, summaryError = null)
+            }
+            try {
+                val summary = repository.summarizeDocument(
+                    translatedText = fullText,
+                    targetLanguage = snapshot.targetLanguage,
+                    onTokensUsed = { tokens -> quotaManager.recordGeminiTokensUsed(tokens) }
+                )
+                _uiState.update {
+                    it.copy(
+                        documentSummary = summary,
+                        isGeneratingSummary = false,
+                        summaryError = null
+                    )
+                }
+            } catch (e: CancellationException) {
+                _uiState.update { it.copy(isGeneratingSummary = false) }
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to generate document summary", e)
+                val failure = TranslationFailureDiagnostics.diagnose(
+                    throwable = e,
+                    stageLabel = "Membuat ringkasan dokumen",
+                    isDeviceOnline = NetworkConnectivityMonitor.isNetworkAvailable(appContext),
+                    documentName = snapshot.loadedDocument?.fileName
+                )
+                _uiState.update {
+                    it.copy(
+                        isGeneratingSummary = false,
+                        summaryError = "${failure.title}: ${failure.causeSummary}"
+                    )
+                }
+            }
+        }
+    }
+
+    fun askQuestionAboutDocument(question: String) {
+        val cleanQuestion = question.trim()
+        if (cleanQuestion.isBlank()) return
+        val snapshot = _uiState.value
+        val fullText = buildCombinedTranslatedText()
+        if (fullText.isBlank()) {
+            _uiState.update { it.copy(qaError = "Terjemahkan dokumen terlebih dahulu sebelum mengajukan pertanyaan.") }
+            return
+        }
+
+        activeQaJob?.cancel()
+        activeQaJob = viewModelScope.launch {
+            _uiState.update { it.copy(isAnsweringQuestion = true, qaError = null) }
+            try {
+                val answer = repository.answerDocumentQuestion(
+                    translatedText = fullText,
+                    question = cleanQuestion,
+                    targetLanguage = snapshot.targetLanguage,
+                    onTokensUsed = { tokens -> quotaManager.recordGeminiTokensUsed(tokens) }
+                )
+                val entry = DocumentQaEntry(
+                    id = UUID.randomUUID().toString(),
+                    question = cleanQuestion,
+                    answer = answer
+                )
+                _uiState.update {
+                    it.copy(
+                        qaEntries = it.qaEntries + entry,
+                        isAnsweringQuestion = false,
+                        qaError = null
+                    )
+                }
+            } catch (e: CancellationException) {
+                _uiState.update { it.copy(isAnsweringQuestion = false) }
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to answer document question", e)
+                val failure = TranslationFailureDiagnostics.diagnose(
+                    throwable = e,
+                    stageLabel = "Tanya jawab dokumen",
+                    isDeviceOnline = NetworkConnectivityMonitor.isNetworkAvailable(appContext),
+                    documentName = snapshot.loadedDocument?.fileName
+                )
+                _uiState.update {
+                    it.copy(
+                        isAnsweringQuestion = false,
+                        qaError = "${failure.title}: ${failure.causeSummary}"
+                    )
+                }
+            }
+        }
+    }
+
+    private fun buildCombinedTranslatedText(): String {
+        val current = _uiState.value.currentTranslatedText.trim()
+        if (translatedTextCache.isEmpty()) return current
+        return translatedTextCache
+            .toSortedMap()
+            .values
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .joinToString("\n\n")
+            .ifBlank { current }
+    }
+
+    private fun escapeHtml(input: String): String {
+        return input
+            .replace("&", "&amp;")
+            .replace("<", "&lt;")
+            .replace(">", "&gt;")
+            .replace("\"", "&quot;")
+    }
+
     // ==========================================
     // Built-in Scanner Actions
     // ==========================================
@@ -533,24 +1291,20 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
             _uiState.update { it.copy(userMessage = "Tunggu proses terjemahan selesai atau batalkan terlebih dahulu.") }
             return
         }
-        _uiState.update { it.copy(isScannerOpen = true) }
+        _uiState.update { it.copy(isScannerOpen = true, scannerErrorMessage = null) }
     }
 
     fun closeScanner() {
-        _uiState.update { it.copy(isScannerOpen = false) }
+        _uiState.update { it.copy(isScannerOpen = false, scannerErrorMessage = null) }
     }
 
     fun captureAndAutoTranslate(rawBitmap: Bitmap) {
         viewModelScope.launch {
-            // Cek kuota token sebelum memproses foto hasil kamera scanner
-            if (!verifyQuotaBeforeProcessing(requiredTokens = 1)) {
-                return@launch
-            }
-
             _uiState.update {
                 it.copy(
                     isProcessingScanCapture = true,
-                    isCompilingScanPdf = true
+                    isCompilingScanPdf = true,
+                    scannerErrorMessage = null
                 )
             }
             try {
@@ -577,7 +1331,7 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
                         isScannerOpen = false
                     )
                 }
-                translateDocument()
+                translateDocument(preferGeminiWithAutoFallback = true)
             } catch (e: CancellationException) {
                 _uiState.update {
                     it.copy(isProcessingScanCapture = false, isCompilingScanPdf = false)
@@ -585,11 +1339,19 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to auto-translate scanned photo", e)
+                val failure = TranslationFailureDiagnostics.diagnose(
+                    throwable = e,
+                    stageLabel = "Memproses hasil scan kamera",
+                    isDeviceOnline = NetworkConnectivityMonitor.isNetworkAvailable(appContext)
+                )
+                TranslationFailureNotifier.notifyFailure(appContext, failure)
                 _uiState.update {
                     it.copy(
                         isProcessingScanCapture = false,
                         isCompilingScanPdf = false,
-                        userMessage = "Gagal memproses hasil scan untuk diterjemahkan."
+                        scannerErrorMessage = failure.causeSummary,
+                        lastTranslationFailure = failure,
+                        userMessage = "${failure.title} (${failure.errorCode})"
                     )
                 }
             }
@@ -599,15 +1361,11 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
     fun importGalleryImagesAndAutoTranslate(uris: List<Uri>) {
         if (uris.isEmpty()) return
         viewModelScope.launch {
-            // Cek kuota token sesuai jumlah foto galeri yang akan diterjemahkan
-            if (!verifyQuotaBeforeProcessing(requiredTokens = uris.size)) {
-                return@launch
-            }
-
             _uiState.update {
                 it.copy(
                     isProcessingScanCapture = true,
-                    isCompilingScanPdf = true
+                    isCompilingScanPdf = true,
+                    scannerErrorMessage = null
                 )
             }
             try {
@@ -637,6 +1395,7 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
                         it.copy(
                             isProcessingScanCapture = false,
                             isCompilingScanPdf = false,
+                            scannerErrorMessage = "Tidak ada foto yang dapat dibaca dari galeri.",
                             userMessage = "Tidak ada foto yang dapat dibaca dari galeri."
                         )
                     }
@@ -658,7 +1417,7 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
                         isScannerOpen = false
                     )
                 }
-                translateDocument()
+                translateDocument(preferGeminiWithAutoFallback = true)
             } catch (e: CancellationException) {
                 _uiState.update {
                     it.copy(isProcessingScanCapture = false, isCompilingScanPdf = false)
@@ -666,11 +1425,19 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to auto-translate gallery images", e)
+                val failure = TranslationFailureDiagnostics.diagnose(
+                    throwable = e,
+                    stageLabel = "Memproses foto galeri",
+                    isDeviceOnline = NetworkConnectivityMonitor.isNetworkAvailable(appContext)
+                )
+                TranslationFailureNotifier.notifyFailure(appContext, failure)
                 _uiState.update {
                     it.copy(
                         isProcessingScanCapture = false,
                         isCompilingScanPdf = false,
-                        userMessage = "Gagal memproses foto galeri untuk diterjemahkan."
+                        scannerErrorMessage = failure.causeSummary,
+                        lastTranslationFailure = failure,
+                        userMessage = "${failure.title} (${failure.errorCode})"
                     )
                 }
             }
@@ -679,7 +1446,7 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
 
     fun addScannedBitmap(rawBitmap: Bitmap) {
         viewModelScope.launch(Dispatchers.Default) {
-            _uiState.update { it.copy(isProcessingScanCapture = true) }
+            _uiState.update { it.copy(isProcessingScanCapture = true, scannerErrorMessage = null) }
             try {
                 val defaultFilter = ScanFilterType.ORIGINAL
                 val processed = ImageEnhancer.applyScanFilter(rawBitmap, 0, defaultFilter)
@@ -708,6 +1475,7 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
                 _uiState.update {
                     it.copy(
                         isProcessingScanCapture = false,
+                        scannerErrorMessage = "Gagal memproses hasil foto kamera.",
                         userMessage = "Gagal memproses hasil foto kamera."
                     )
                 }
@@ -871,6 +1639,63 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    fun cropSelectedScan(leftFrac: Float, topFrac: Float, rightFrac: Float, bottomFrac: Float) {
+        val state = _uiState.value
+        val idx = state.selectedScanIndex
+        if (idx !in state.scannerPages.indices) return
+        val item = state.scannerPages[idx]
+
+        val l = leftFrac.coerceIn(0f, 0.9f)
+        val t = topFrac.coerceIn(0f, 0.9f)
+        val r = rightFrac.coerceIn(l + 0.08f, 1f)
+        val b = bottomFrac.coerceIn(t + 0.08f, 1f)
+
+        viewModelScope.launch(Dispatchers.Default) {
+            try {
+                val orientedBase = if (item.rotationDegrees != 0) {
+                    val matrix = Matrix().apply { postRotate(item.rotationDegrees.toFloat()) }
+                    Bitmap.createBitmap(
+                        item.rawBitmap,
+                        0,
+                        0,
+                        item.rawBitmap.width,
+                        item.rawBitmap.height,
+                        matrix,
+                        true
+                    )
+                } else {
+                    item.rawBitmap
+                }
+
+                val cropX = (orientedBase.width * l).roundToInt().coerceIn(0, max(0, orientedBase.width - 2))
+                val cropY = (orientedBase.height * t).roundToInt().coerceIn(0, max(0, orientedBase.height - 2))
+                val cropW = (orientedBase.width * (r - l)).roundToInt().coerceIn(1, orientedBase.width - cropX)
+                val cropH = (orientedBase.height * (b - t)).roundToInt().coerceIn(1, orientedBase.height - cropY)
+
+                val croppedRaw = Bitmap.createBitmap(orientedBase, cropX, cropY, cropW, cropH)
+                if (croppedRaw !== orientedBase && orientedBase !== item.rawBitmap && !orientedBase.isRecycled) {
+                    orientedBase.recycle()
+                }
+                val processed = ImageEnhancer.applyScanFilter(croppedRaw, 0, item.filter)
+
+                _uiState.update { current ->
+                    val targetIdx = current.scannerPages.indexOfFirst { it.id == item.id }
+                    if (targetIdx == -1) return@update current
+                    val list = current.scannerPages.toMutableList()
+                    list[targetIdx] = current.scannerPages[targetIdx].copy(
+                        rawBitmap = croppedRaw,
+                        processedBitmap = processed,
+                        rotationDegrees = 0
+                    )
+                    current.copy(scannerPages = list, userMessage = "Area halaman berhasil dipotong.")
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to crop scanned page", e)
+                _uiState.update { it.copy(scannerErrorMessage = "Gagal memotong area gambar.") }
+            }
+        }
+    }
+
     fun moveScanPage(index: Int, delta: Int) {
         _uiState.update { state ->
             val target = index + delta
@@ -911,7 +1736,8 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
             it.copy(
                 scannerPages = emptyList(),
                 selectedScanIndex = -1,
-                activeScanFilter = ScanFilterType.ORIGINAL
+                activeScanFilter = ScanFilterType.ORIGINAL,
+                scannerErrorMessage = null
             )
         }
     }
@@ -921,12 +1747,7 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
         if (pages.isEmpty()) return
 
         viewModelScope.launch {
-            // Jika langsung diterjemahkan, pastikan kuota token mencukupi sebelum menyusun & menerjemahkan
-            if (autoTranslate && !verifyQuotaBeforeProcessing(requiredTokens = pages.size)) {
-                return@launch
-            }
-
-            _uiState.update { it.copy(isCompilingScanPdf = true) }
+            _uiState.update { it.copy(isCompilingScanPdf = true, scannerErrorMessage = null) }
             try {
                 val bitmaps = pages.map { it.processedBitmap }
                 val compiledFile = PdfEngine.compileScannedImagesToPdf(appContext, bitmaps)
@@ -939,17 +1760,25 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
                     )
                 }
                 if (autoTranslate) {
-                    translateDocument()
+                    translateDocument(preferGeminiWithAutoFallback = true)
                 }
             } catch (e: CancellationException) {
                 _uiState.update { it.copy(isCompilingScanPdf = false) }
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to compile scanned PDF", e)
+                val failure = TranslationFailureDiagnostics.diagnose(
+                    throwable = e,
+                    stageLabel = "Menyusun PDF hasil scan",
+                    isDeviceOnline = NetworkConnectivityMonitor.isNetworkAvailable(appContext)
+                )
+                TranslationFailureNotifier.notifyFailure(appContext, failure)
                 _uiState.update {
                     it.copy(
                         isCompilingScanPdf = false,
-                        userMessage = "Gagal menyusun PDF hasil scan."
+                        scannerErrorMessage = failure.causeSummary,
+                        lastTranslationFailure = failure,
+                        userMessage = "${failure.title} (${failure.errorCode})"
                     )
                 }
             }
@@ -971,6 +1800,7 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
     private fun clearPageCaches() {
         originalBitmapCache.clear()
         translatedBitmapCache.clear()
+        translatedTextCache.clear()
     }
 
     private suspend fun queryFileMetadata(uri: Uri): Pair<String, Long> = withContext(Dispatchers.IO) {
@@ -993,6 +1823,40 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
 
     override fun onCleared() {
         super.onCleared()
+        activeTranslationJob?.cancel()
+        activeRetranslateJob?.cancel()
+        activeLoadJob?.cancel()
+        activePageJob?.cancel()
+        activeSummaryJob?.cancel()
+        activeQaJob?.cancel()
+        prefetchJob?.cancel()
         clearPageCaches()
+    }
+
+    companion object {
+        fun resolveEngineRoute(
+            requestedMode: TranslationEngineMode,
+            isOnline: Boolean,
+            hasGeminiQuota: Boolean,
+            preferGeminiWithAutoFallback: Boolean = false
+        ): TranslationRouteDecision {
+            if (!isOnline) {
+                return TranslationRouteDecision.GOOGLE_MT_OFFLINE
+            }
+            if (preferGeminiWithAutoFallback) {
+                return if (hasGeminiQuota) {
+                    TranslationRouteDecision.GEMINI_AI
+                } else {
+                    TranslationRouteDecision.GOOGLE_MT_QUOTA_EXHAUSTED
+                }
+            }
+            if (requestedMode == TranslationEngineMode.GOOGLE_MT) {
+                return TranslationRouteDecision.GOOGLE_MT_MANUAL
+            }
+            if (!hasGeminiQuota) {
+                return TranslationRouteDecision.GOOGLE_MT_QUOTA_EXHAUSTED
+            }
+            return TranslationRouteDecision.GEMINI_AI
+        }
     }
 }

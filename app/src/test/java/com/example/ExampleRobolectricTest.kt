@@ -259,6 +259,7 @@ class ExampleRobolectricTest {
     prefs.edit().clear().commit()
 
     val manager = DailyTokenQuotaManager(prefs = prefs, dailyLimit = 100_000)
+    manager.setActiveAccount("user-123", "user-123@gmail.com", "2026-12-14")
     manager.refreshIfNewDay("2026-12-14")
     assertEquals(100_000, manager.quotaState.value.totalLimit)
 

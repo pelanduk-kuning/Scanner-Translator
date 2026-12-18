@@ -26,8 +26,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.BookmarkAdded
 import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Fullscreen
@@ -272,48 +270,8 @@ fun PreviewStudioPane(
                 }
             }
 
-            // Preserved Nouns Pill Bar
-            if (preservedNouns.isNotEmpty()) {
-                Surface(
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
-                    border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.primaryContainer)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.BookmarkAdded,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = "Kata Benda Dipertahankan:",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
-                        )
-                        preservedNouns.forEach { noun ->
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f))
-                            ) {
-                                Text(
-                                    text = noun,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
+            @Suppress("UNUSED_EXPRESSION")
+            preservedNouns
 
             // Canvas Viewport with Drafting Grid Background
             BoxWithConstraints(
@@ -369,7 +327,7 @@ fun PreviewStudioPane(
                                     modifier = Modifier.width(baseCardWidth)
                                 )
                                 DocumentPageFrame(
-                                    badgeTitle = "Hasil Terjemahan (Ketuk untuk Layar Penuh)",
+                                    badgeTitle = null,
                                     isTranslatedFrame = true,
                                     bitmap = translatedBitmap,
                                     isTranslating = translationStatus is TranslationStatus.Translating,
@@ -396,7 +354,7 @@ fun PreviewStudioPane(
                                 }
                                 if (previewMode == PreviewMode.TRANSLATED || previewMode == PreviewMode.SPLIT) {
                                     DocumentPageFrame(
-                                        badgeTitle = "Hasil Terjemahan (Ketuk untuk Layar Penuh)",
+                                        badgeTitle = null,
                                         isTranslatedFrame = true,
                                         bitmap = translatedBitmap,
                                         isTranslating = translationStatus is TranslationStatus.Translating,
@@ -416,7 +374,7 @@ fun PreviewStudioPane(
 
 @Composable
 private fun DocumentPageFrame(
-    badgeTitle: String,
+    badgeTitle: String?,
     isTranslatedFrame: Boolean,
     bitmap: Bitmap?,
     isTranslating: Boolean,
@@ -429,31 +387,33 @@ private fun DocumentPageFrame(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Surface(
-            shape = CircleShape,
-            color = if (isTranslatedFrame) MaterialTheme.colorScheme.primaryContainer
-            else MaterialTheme.colorScheme.surfaceVariant
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+        if (!badgeTitle.isNullOrBlank()) {
+            Surface(
+                shape = CircleShape,
+                color = if (isTranslatedFrame) MaterialTheme.colorScheme.primaryContainer
+                else MaterialTheme.colorScheme.surfaceVariant
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(
-                            if (isTranslatedFrame) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                )
-                Text(
-                    text = badgeTitle,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = if (isTranslatedFrame) MaterialTheme.colorScheme.onPrimaryContainer
-                    else MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (isTranslatedFrame) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                    )
+                    Text(
+                        text = badgeTitle,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (isTranslatedFrame) MaterialTheme.colorScheme.onPrimaryContainer
+                        else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         }
 
@@ -481,7 +441,7 @@ private fun DocumentPageFrame(
                     val imageBitmap = remember(bitmap) { bitmap.asImageBitmap() }
                     Image(
                         bitmap = imageBitmap,
-                        contentDescription = badgeTitle,
+                        contentDescription = badgeTitle ?: if (isTranslatedFrame) "Hasil terjemahan" else "Dokumen asli",
                         contentScale = ContentScale.FillWidth,
                         modifier = Modifier.fillMaxWidth()
                     )

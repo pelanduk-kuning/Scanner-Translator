@@ -3,6 +3,7 @@ package com.example.data
 import android.content.Context
 import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.firestore.FieldValue
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.tasks.await
 
 sealed class ClientRegistrationResult {
@@ -117,6 +118,8 @@ object ClientRegistrationManager {
                     )
                 }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             return ClientRegistrationResult.Failure(
                 reason = "Gagal menghubungi layanan autentikasi project '${config.projectId}'."
@@ -143,6 +146,8 @@ object ClientRegistrationManager {
             userDocRef.set(
                 buildInitialUserProfile(uid, cleanEmail, cleanName, cleanLang, cleanOrg)
             ).await()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             val isDenied = e.localizedMessage?.contains("PERMISSION_DENIED", ignoreCase = true) == true
             if (isDenied) {
@@ -215,6 +220,8 @@ object ClientRegistrationManager {
                     buildInitialUserProfile(secondaryUid, cleanEmail, cleanName, cleanLang, cleanOrg)
                 ).await()
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             val isDenied = e.localizedMessage?.contains("PERMISSION_DENIED", ignoreCase = true) == true
             if (isDenied) {

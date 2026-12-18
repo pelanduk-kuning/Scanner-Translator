@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -398,6 +399,7 @@ private fun AuthenticatedStudioHost(
         showProfileDialog = false
         scope.launch {
             withContext(Dispatchers.IO) {
+                quotaManager.setActiveAccount(null, null)
                 geminiIntegrationManager.clearActiveSession()
             }
             signOutGoogleAccount(context)
@@ -1445,42 +1447,48 @@ private fun PdfTranslatorApp(
                 ) {
                     when (state.activeDestination) {
                         StudioDestination.SETUP -> {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .verticalScroll(rememberScrollState()),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            Box(
+                                modifier = Modifier.fillMaxSize(),
+                                contentAlignment = Alignment.TopCenter
                             ) {
-                                UploadPdfCard(
-                                    loadedDocument = state.loadedDocument,
-                                    isLoadingDocument = isLoadingDoc,
-                                    isTranslating = isTranslating,
-                                    onPickPdf = launchPdfPicker,
-                                    onOpenScanner = { viewModel.openScanner() },
-                                    onLoadSamplePdf = { viewModel.loadSamplePdf() },
-                                    onRemoveDocument = { viewModel.removeDocument() }
-                                )
-                                LanguageAndTranslateCard(
-                                    sourceLanguage = state.sourceLanguage,
-                                    targetLanguage = state.targetLanguage,
-                                    canTranslate = state.loadedDocument != null,
-                                    isTranslating = isTranslating,
-                                    totalPages = state.loadedDocument?.pageCount ?: 1,
-                                    pageRangeStart = state.pageRangeStart,
-                                    pageRangeEnd = state.pageRangeEnd,
-                                    onSourceLanguageChange = viewModel::updateSourceLanguage,
-                                    onTargetLanguageChange = viewModel::updateTargetLanguage,
-                                    onPageRangeChange = viewModel::updatePageRange,
-                                    onTranslateClick = { startTranslationWithAlertReady(false) }
-                                )
-                                TranslationProgressLogCard(
-                                    status = state.translationStatus,
-                                    logs = state.logs,
-                                    onCancelTranslation = { viewModel.cancelTranslation() },
-                                    onRetryTranslation = { startTranslationWithAlertReady(false) },
-                                    onDismissError = { viewModel.dismissTranslationFailure() }
-                                )
-                                Spacer(modifier = Modifier.size(6.dp))
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .widthIn(max = 560.dp)
+                                        .verticalScroll(rememberScrollState())
+                                        .padding(top = 4.dp, bottom = 12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                                ) {
+                                    UploadPdfCard(
+                                        loadedDocument = state.loadedDocument,
+                                        isLoadingDocument = isLoadingDoc,
+                                        isTranslating = isTranslating,
+                                        onPickPdf = launchPdfPicker,
+                                        onOpenScanner = { viewModel.openScanner() },
+                                        onLoadSamplePdf = { viewModel.loadSamplePdf() },
+                                        onRemoveDocument = { viewModel.removeDocument() }
+                                    )
+                                    LanguageAndTranslateCard(
+                                        sourceLanguage = state.sourceLanguage,
+                                        targetLanguage = state.targetLanguage,
+                                        canTranslate = state.loadedDocument != null,
+                                        isTranslating = isTranslating,
+                                        totalPages = state.loadedDocument?.pageCount ?: 1,
+                                        pageRangeStart = state.pageRangeStart,
+                                        pageRangeEnd = state.pageRangeEnd,
+                                        onSourceLanguageChange = viewModel::updateSourceLanguage,
+                                        onTargetLanguageChange = viewModel::updateTargetLanguage,
+                                        onPageRangeChange = viewModel::updatePageRange,
+                                        onTranslateClick = { startTranslationWithAlertReady(false) }
+                                    )
+                                    TranslationProgressLogCard(
+                                        status = state.translationStatus,
+                                        logs = state.logs,
+                                        onCancelTranslation = { viewModel.cancelTranslation() },
+                                        onRetryTranslation = { startTranslationWithAlertReady(false) },
+                                        onDismissError = { viewModel.dismissTranslationFailure() }
+                                    )
+                                }
                             }
                         }
 

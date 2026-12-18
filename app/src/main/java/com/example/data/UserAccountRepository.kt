@@ -182,6 +182,34 @@ class UserAccountRepository(
         }
     }
 
+    suspend fun updateSavedGlossary(glossary: String): Result<Unit> {
+        val uid = try {
+            requireUserId()
+        } catch (e: Exception) {
+            return Result.failure(e)
+        }
+
+        val trimmed = glossary.trim()
+        if (trimmed.length > 2000) {
+            return Result.failure(IllegalArgumentException("Daftar istilah khusus maksimal 2.000 karakter."))
+        }
+
+        val docPath = "users/$uid"
+        val updates = mapOf<String, Any>(
+            "savedGlossary" to trimmed,
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        return try {
+            db.collection("users").document(uid).update(updates).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
     /**
      * Mengecek pergantian hari. Jika tanggal reset berbeda dengan hari ini dan saldo
      * di bawah batas harian (5), saldo otomatis diisi ulang ke 5 token gratis.
@@ -204,9 +232,9 @@ class UserAccountRepository(
                     return@runTransaction 0
                 }
 
-                val currentTokens = snapshot.getLong("freeTokens")?.toInt() ?: INITIAL_FREE_TOKENS
-                val lastResetDate = snapshot.getString("lastQuotaResetDate") ?: ""
                 val dailyLimit = snapshot.getLong("dailyQuotaLimit")?.toInt() ?: DAILY_QUOTA_LIMIT
+                val currentTokens = snapshot.getLong("freeTokens")?.toInt() ?: dailyLimit
+                val lastResetDate = snapshot.getString("lastQuotaResetDate") ?: ""
 
                 if (lastResetDate != today) {
                     val newTokens = maxOf(currentTokens, dailyLimit)

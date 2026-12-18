@@ -961,279 +961,12 @@ fun UserProfileDialog(
 
                 HorizontalDivider()
 
-                // Automatic Gemini AI <-> Google Mail Integration Card
-                val statusAccent = when (geminiIntegrationState.status) {
-                    GeminiAccountIntegrationStatus.CONNECTED -> StudioEmerald
-                    GeminiAccountIntegrationStatus.CONNECTING -> StudioIndigo
-                    GeminiAccountIntegrationStatus.OFFLINE_FALLBACK -> StudioAmber
-                    GeminiAccountIntegrationStatus.ERROR -> StudioRose
-                    GeminiAccountIntegrationStatus.UNLINKED -> MaterialTheme.colorScheme.onSurfaceVariant
-                }
-                val statusLabel = when (geminiIntegrationState.status) {
-                    GeminiAccountIntegrationStatus.CONNECTED -> "Terintegrasi Otomatis"
-                    GeminiAccountIntegrationStatus.CONNECTING -> "Menghubungkan..."
-                    GeminiAccountIntegrationStatus.OFFLINE_FALLBACK -> "Offline • Google MT"
-                    GeminiAccountIntegrationStatus.ERROR -> "Perlu Verifikasi"
-                    GeminiAccountIntegrationStatus.UNLINKED -> "Belum Terhubung"
-                }
-
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = statusAccent.copy(alpha = 0.08f),
-                    border = BorderStroke(1.dp, statusAccent.copy(alpha = 0.30f)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("profile_gemini_integration_card")
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Icon(
-                                    imageVector = when (geminiIntegrationState.status) {
-                                        GeminiAccountIntegrationStatus.OFFLINE_FALLBACK -> Icons.Default.CloudOff
-                                        GeminiAccountIntegrationStatus.ERROR -> Icons.Default.ErrorOutline
-                                        else -> Icons.Default.AutoAwesome
-                                    },
-                                    contentDescription = "Status integrasi Gemini AI",
-                                    tint = statusAccent,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Column {
-                                    Text(
-                                        text = "Integrasi Gemini AI",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Text(
-                                        text = geminiIntegrationState.activeModelLabel,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                            Surface(
-                                shape = CircleShape,
-                                color = statusAccent.copy(alpha = 0.16f)
-                            ) {
-                                Text(
-                                    text = statusLabel,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = statusAccent,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                )
-                            }
-                        }
-
-                        Text(
-                            text = geminiIntegrationState.statusMessage,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-
-                        if (dailyQuota != null) {
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "Kuota Gemini Akun Ini",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Text(
-                                        text = "${DailyTokenQuotaState.formatTokenCount(dailyQuota.remainingTokens)} / ${DailyTokenQuotaState.formatTokenCount(dailyQuota.totalLimit)} token",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (dailyQuota.isDepleted) StudioAmber else StudioIndigo
-                                    )
-                                }
-                                LinearProgressIndicator(
-                                    progress = { (1f - dailyQuota.usageFraction).coerceIn(0f, 1f) },
-                                    color = if (dailyQuota.isDepleted) StudioAmber else StudioEmerald,
-                                    trackColor = MaterialTheme.colorScheme.surfaceVariant,
-                                    strokeCap = StrokeCap.Round,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(6.dp)
-                                )
-                                Text(
-                                    text = if (dailyQuota.registrationBonusTokens > 0) {
-                                        "Termasuk bonus +${DailyTokenQuotaState.formatTokenCount(dailyQuota.registrationBonusTokens)} token • ${dailyQuota.formatResetCountdown()}"
-                                    } else {
-                                        dailyQuota.formatResetCountdown()
-                                    },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.End
-                        ) {
-                            TextButton(
-                                onClick = onVerifyGeminiConnection,
-                                enabled = geminiIntegrationState.status != GeminiAccountIntegrationStatus.CONNECTING && !isSwitchingAccount,
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("verify_gemini_account_button")
-                            ) {
-                                if (geminiIntegrationState.status == GeminiAccountIntegrationStatus.CONNECTING) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(15.dp),
-                                        strokeWidth = 2.dp,
-                                        color = StudioIndigo
-                                    )
-                                    Spacer(modifier = Modifier.size(8.dp))
-                                    Text("Memverifikasi...", fontWeight = FontWeight.SemiBold)
-                                } else {
-                                    Icon(
-                                        imageVector = Icons.Default.Refresh,
-                                        contentDescription = "Verifikasi koneksi Gemini AI",
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(modifier = Modifier.size(6.dp))
-                                    Text("Verifikasi Koneksi", fontWeight = FontWeight.SemiBold)
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Linked Google Mail Accounts List & Switcher
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("profile_linked_accounts_card")
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = "Akun Google Mail Terintegrasi",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = "${geminiIntegrationState.linkedAccounts.size.coerceAtLeast(1)} akun",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-
-                        val displayAccounts = geminiIntegrationState.linkedAccounts.ifEmpty {
-                            listOf(
-                                com.example.ai.LinkedGeminiGoogleAccount(
-                                    userId = account.userId,
-                                    email = account.email,
-                                    fullName = account.fullName,
-                                    linkedAtMillis = 0L,
-                                    lastActiveMillis = 0L
-                                )
-                            )
-                        }
-
-                        displayAccounts.forEach { linked ->
-                            val isActiveAccount = linked.userId == account.userId ||
-                                linked.email.equals(account.email, ignoreCase = true)
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Email,
-                                    contentDescription = null,
-                                    tint = if (isActiveAccount) StudioEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = linked.fullName.ifBlank { linked.email.substringBefore('@') },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        fontWeight = if (isActiveAccount) FontWeight.Bold else FontWeight.Medium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = linked.email,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                if (isActiveAccount) {
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = StudioEmeraldContainer
-                                    ) {
-                                        Text(
-                                            text = "Aktif",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = StudioOnEmeraldContainer,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        OutlinedButton(
-                            onClick = onSwitchGoogleAccount,
-                            enabled = !isSaving && !isSwitchingAccount,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .testTag("switch_add_google_account_button")
-                        ) {
-                            if (isSwitchingAccount) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
-                                    strokeWidth = 2.dp
-                                )
-                                Spacer(modifier = Modifier.size(8.dp))
-                                Text("Membuka pemilih akun Google...", fontWeight = FontWeight.SemiBold)
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Default.SwapHoriz,
-                                    contentDescription = "Ganti atau tambah akun Google Mail",
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.size(8.dp))
-                                Text("Ganti / Tambah Akun Google Mail", fontWeight = FontWeight.SemiBold)
-                            }
-                        }
-                    }
-                }
+                @Suppress("UNUSED_EXPRESSION")
+                geminiIntegrationState
+                @Suppress("UNUSED_EXPRESSION")
+                dailyQuota
+                @Suppress("UNUSED_EXPRESSION")
+                onVerifyGeminiConnection
 
                 OutlinedTextField(
                     value = fullName,
@@ -1317,6 +1050,33 @@ fun UserProfileDialog(
                         )
                     } else {
                         Text("Simpan Perubahan Profil", fontWeight = FontWeight.Bold)
+                    }
+                }
+
+                OutlinedButton(
+                    onClick = onSwitchGoogleAccount,
+                    enabled = !isSaving && !isSwitchingAccount,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("switch_add_google_account_button")
+                ) {
+                    if (isSwitchingAccount) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp
+                        )
+                        Spacer(modifier = Modifier.size(8.dp))
+                        Text("Membuka pemilih akun Google...", fontWeight = FontWeight.SemiBold)
+                    } else {
+                        Icon(
+                            imageVector = Icons.Default.SwapHoriz,
+                            contentDescription = "Ganti akun Google",
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.size(8.dp))
+                        Text("Ganti Akun Google", fontWeight = FontWeight.SemiBold)
                     }
                 }
 

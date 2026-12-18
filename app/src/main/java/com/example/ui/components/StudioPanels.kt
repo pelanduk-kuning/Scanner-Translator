@@ -23,17 +23,24 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.BookmarkAdded
 import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.UploadFile
@@ -50,6 +57,7 @@ import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
@@ -59,6 +67,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -105,6 +114,7 @@ import com.example.ui.theme.StudioTeal
 import com.example.ui.theme.StudioTealContainer
 import com.example.ui.theme.StudioViolet
 import com.example.ui.theme.StudioVioletContainer
+import com.example.util.TranslationFailureInfo
 import java.util.Locale
 
 @Composable
@@ -163,302 +173,227 @@ fun UploadPdfCard(
     onLoadSamplePdf: () -> Unit,
     onRemoveDocument: () -> Unit
 ) {
+    @Suppress("UNUSED_EXPRESSION")
+    onLoadSamplePdf
+
     val isDark = isSystemInDarkTheme()
-    val cardAccent = listOf(StudioIndigo, StudioSky)
+    val controlsEnabled = !isTranslating && !isLoadingDocument
 
     Card(
-        shape = MaterialTheme.shapes.large,
+        shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, StudioIndigo.copy(alpha = if (isDark) 0.35f else 0.18f)),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            // Vivid top accent strip
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(4.dp)
-                    .background(Brush.horizontalGradient(listOf(StudioIndigo, StudioViolet, StudioSky)))
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Text(
+                text = "Dokumen",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
             )
 
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                StudioSectionHeader(
-                    stepNumber = "1",
-                    title = "Unggah / Scan PDF",
-                    accentGradient = cardAccent,
-                    trailing = {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            FilledTonalButton(
-                                onClick = onOpenScanner,
-                                enabled = !isTranslating && !isLoadingDocument,
-                                colors = ButtonDefaults.filledTonalButtonColors(
-                                    containerColor = if (isDark) StudioTeal.copy(alpha = 0.25f) else StudioTealContainer,
-                                    contentColor = if (isDark) StudioEmeraldLight else StudioTeal
-                                ),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                modifier = Modifier
-                                    .heightIn(min = 38.dp)
-                                    .testTag("open_scanner_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.DocumentScanner,
-                                    contentDescription = "Scan dokumen",
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Scan", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-                            }
-                            TextButton(
-                                onClick = onLoadSamplePdf,
-                                enabled = !isTranslating && !isLoadingDocument,
-                                colors = ButtonDefaults.textButtonColors(
-                                    contentColor = if (isDark) StudioAmberBright else StudioCoral
-                                ),
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-                                modifier = Modifier.testTag("load_sample_pdf_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.AutoAwesome,
-                                    contentDescription = "Muat contoh PDF",
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Spacer(modifier = Modifier.width(3.dp))
-                                Text("Contoh", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-                            }
-                        }
-                    }
-                )
-
-                // Vibrant File Picker Drop Zone Card
-                val dropZoneGradient = if (isDark) {
-                    Brush.linearGradient(
-                        listOf(
-                            StudioIndigo.copy(alpha = 0.22f),
-                            StudioSky.copy(alpha = 0.16f)
-                        )
-                    )
-                } else {
-                    Brush.linearGradient(
-                        listOf(
-                            StudioIndigoContainer.copy(alpha = 0.55f),
-                            StudioSkyContainer.copy(alpha = 0.65f)
-                        )
-                    )
-                }
-
-                Box(
+            if (loadedDocument == null) {
+                // Clean, calm primary upload drop zone
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (isDark) 0.24f else 0.38f),
+                    border = BorderStroke(
+                        1.dp,
+                        MaterialTheme.colorScheme.primary.copy(alpha = if (isDark) 0.35f else 0.22f)
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(MaterialTheme.shapes.medium)
-                        .background(dropZoneGradient)
-                        .clickable(enabled = !isTranslating && !isLoadingDocument) { onPickPdf() }
+                        .clip(RoundedCornerShape(16.dp))
+                        .clickable(enabled = controlsEnabled) { onPickPdf() }
                         .testTag("pick_pdf_zone")
                 ) {
-                    Surface(
-                        shape = MaterialTheme.shapes.medium,
-                        color = Color.Transparent,
-                        border = BorderStroke(
-                            1.5.dp,
-                            Brush.linearGradient(listOf(StudioIndigo.copy(alpha = 0.55f), StudioSky.copy(alpha = 0.55f)))
-                        ),
-                        modifier = Modifier.fillMaxWidth()
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 22.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 18.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        Box(
+                            modifier = Modifier
+                                .size(50.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(MaterialTheme.colorScheme.primary),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(52.dp)
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .background(Brush.linearGradient(listOf(StudioIndigo, StudioSky))),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.UploadFile,
-                                    contentDescription = "Pilih file PDF",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(26.dp)
-                                )
-                            }
+                            Icon(
+                                imageVector = Icons.Default.UploadFile,
+                                contentDescription = "Pilih file PDF",
+                                tint = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+                        Text(
+                            text = "Pilih File PDF",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Format PDF hingga 225 MB",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                // Single clean secondary button for camera scan (no duplicate scan buttons)
+                FilledTonalButton(
+                    onClick = onOpenScanner,
+                    enabled = controlsEnabled,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("open_scanner_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.DocumentScanner,
+                        contentDescription = "Scan dokumen dengan kamera",
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Scan Dokumen dengan Kamera",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            } else {
+                // Compact active document card once a PDF is loaded
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (isDark) 0.45f else 0.5f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(start = 12.dp, top = 10.dp, bottom = 10.dp, end = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(MaterialTheme.colorScheme.primaryContainer),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Description,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Pilih file PDF dari perangkat",
+                                text = loadedDocument.fileName,
                                 style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            val sizeMb = String.format(
+                                Locale.US,
+                                "%.2f MB",
+                                loadedDocument.fileSizeBytes / (1024f * 1024f)
                             )
                             Text(
-                                text = "Ketuk untuk membuka dokumen digital atau hasil scan",
+                                text = "$sizeMb • ${loadedDocument.pageCount} Halaman",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(top = 4.dp)
-                            ) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = if (isDark) StudioEmerald.copy(alpha = 0.2f) else StudioEmeraldContainer,
-                                    border = BorderStroke(1.dp, StudioEmerald.copy(alpha = 0.35f))
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Security,
-                                            contentDescription = null,
-                                            tint = if (isDark) StudioEmeraldLight else StudioEmerald,
-                                            modifier = Modifier.size(13.dp)
-                                        )
-                                        Text(
-                                            text = "Hingga 225 MB (.pdf)",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.Medium,
-                                            color = if (isDark) StudioEmeraldLight else StudioEmerald
-                                        )
-                                    }
-                                }
-
-                                Surface(
-                                    shape = CircleShape,
-                                    color = if (isDark) StudioTeal.copy(alpha = 0.25f) else StudioTealContainer,
-                                    border = BorderStroke(1.dp, StudioTeal.copy(alpha = 0.38f)),
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .clickable(enabled = !isTranslating && !isLoadingDocument) { onOpenScanner() }
-                                        .testTag("inline_scanner_button")
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.CameraAlt,
-                                            contentDescription = "Scan kamera atau foto",
-                                            tint = if (isDark) StudioEmeraldLight else StudioTeal,
-                                            modifier = Modifier.size(13.dp)
-                                        )
-                                        Text(
-                                            text = "Scan Kamera",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = if (isDark) StudioEmeraldLight else StudioTeal
-                                        )
-                                    }
-                                }
-                            }
+                        }
+                        IconButton(
+                            onClick = onRemoveDocument,
+                            enabled = !isTranslating,
+                            modifier = Modifier.testTag("remove_pdf_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Hapus dokumen",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
                 }
 
-                AnimatedVisibility(visible = isLoadingDocument) {
-                    Surface(
-                        shape = MaterialTheme.shapes.medium,
-                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
-                        modifier = Modifier.fillMaxWidth()
+                // Compact quick-replace actions
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onPickPdf,
+                        enabled = controlsEnabled,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("pick_pdf_zone")
                     ) {
-                        Row(
-                            modifier = Modifier.padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(20.dp),
-                                strokeWidth = 2.5.dp
-                            )
-                            Text(
-                                text = "Membaca struktur & merender halaman PDF...",
-                                style = MaterialTheme.typography.bodySmall,
-                                fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
-                        }
+                        Icon(
+                            imageVector = Icons.Default.UploadFile,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Ganti PDF", style = MaterialTheme.typography.labelLarge)
+                    }
+                    FilledTonalButton(
+                        onClick = onOpenScanner,
+                        enabled = controlsEnabled,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("open_scanner_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.DocumentScanner,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Scan Baru", style = MaterialTheme.typography.labelLarge)
                     }
                 }
+            }
 
-                AnimatedVisibility(visible = loadedDocument != null) {
-                    loadedDocument?.let { doc ->
-                        Surface(
-                            shape = MaterialTheme.shapes.medium,
-                            color = if (isDark) StudioRose.copy(alpha = 0.14f) else StudioRoseContainer.copy(alpha = 0.55f),
-                            border = BorderStroke(1.dp, StudioRose.copy(alpha = 0.3f)),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(40.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(Brush.linearGradient(listOf(StudioRose, StudioCoral))),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Description,
-                                        contentDescription = null,
-                                        tint = Color.White,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = doc.fileName,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    val sizeMb = String.format(
-                                        Locale.US,
-                                        "%.2f MB",
-                                        doc.fileSizeBytes / (1024f * 1024f)
-                                    )
-                                    Text(
-                                        text = "$sizeMb • ${doc.pageCount} Halaman",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                OutlinedButton(
-                                    onClick = onRemoveDocument,
-                                    enabled = !isTranslating,
-                                    border = BorderStroke(1.dp, StudioRose.copy(alpha = 0.45f)),
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                    modifier = Modifier.testTag("remove_pdf_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Close,
-                                        contentDescription = "Hapus dokumen",
-                                        tint = StudioRose,
-                                        modifier = Modifier.size(15.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(3.dp))
-                                    Text(
-                                        text = "Hapus",
-                                        color = StudioRose,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                }
-                            }
-                        }
-                    }
+            AnimatedVisibility(visible = isLoadingDocument) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f))
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp
+                    )
+                    Text(
+                        text = "Memuat dokumen PDF...",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
                 }
             }
         }
@@ -922,22 +857,453 @@ private fun RuleToggleRow(
 }
 
 @Composable
+fun LanguageAndTranslateCard(
+    sourceLanguage: String,
+    targetLanguage: String,
+    canTranslate: Boolean,
+    isTranslating: Boolean,
+    totalPages: Int,
+    pageRangeStart: Int,
+    pageRangeEnd: Int,
+    onSourceLanguageChange: (String) -> Unit,
+    onTargetLanguageChange: (String) -> Unit,
+    onPageRangeChange: (Int, Int) -> Unit,
+    onTranslateClick: () -> Unit
+) {
+    val safeTotal = totalPages.coerceAtLeast(1)
+    val safeStart = pageRangeStart.coerceIn(1, safeTotal)
+    val safeEnd = pageRangeEnd.coerceIn(safeStart, safeTotal)
+    val canSwap = !sourceLanguage.equals("Auto-Detect", ignoreCase = true) && sourceLanguage != targetLanguage
+
+    Card(
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Text(
+                text = "Bahasa Terjemahan",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                LanguageDropdownField(
+                    label = "Dari",
+                    selectedCode = sourceLanguage,
+                    options = SOURCE_LANGUAGES,
+                    accentColor = MaterialTheme.colorScheme.primary,
+                    onSelected = onSourceLanguageChange,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("source_language_dropdown")
+                )
+
+                IconButton(
+                    onClick = {
+                        if (canSwap) {
+                            onSourceLanguageChange(targetLanguage)
+                        }
+                    },
+                    enabled = canSwap && !isTranslating,
+                    modifier = Modifier.testTag("swap_language_button")
+                ) {
+                    Icon(
+                        imageVector = if (canSwap) Icons.Default.SwapHoriz else Icons.AutoMirrored.Filled.ArrowForward,
+                        contentDescription = if (canSwap) "Tukar bahasa sumber dan target" else "Ke bahasa target",
+                        tint = if (canSwap) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                LanguageDropdownField(
+                    label = "Ke",
+                    selectedCode = targetLanguage,
+                    options = TARGET_LANGUAGES,
+                    accentColor = MaterialTheme.colorScheme.primary,
+                    onSelected = onTargetLanguageChange,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("target_language_dropdown")
+                )
+            }
+
+            if (canTranslate && safeTotal > 1) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Halaman $safeStart–$safeEnd dari $safeTotal",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            if (safeStart != 1 || safeEnd != safeTotal) {
+                                TextButton(
+                                    onClick = { onPageRangeChange(1, safeTotal) },
+                                    enabled = !isTranslating,
+                                    modifier = Modifier.testTag("page_range_all_button")
+                                ) {
+                                    Text("Semua", style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            PageRangeStepper(
+                                label = "Dari",
+                                value = safeStart,
+                                canDecrement = !isTranslating && safeStart > 1,
+                                canIncrement = !isTranslating && safeStart < safeEnd,
+                                onDecrement = { onPageRangeChange(safeStart - 1, safeEnd) },
+                                onIncrement = { onPageRangeChange(safeStart + 1, safeEnd) },
+                                tagPrefix = "page_start"
+                            )
+                            PageRangeStepper(
+                                label = "Sampai",
+                                value = safeEnd,
+                                canDecrement = !isTranslating && safeEnd > safeStart,
+                                canIncrement = !isTranslating && safeEnd < safeTotal,
+                                onDecrement = { onPageRangeChange(safeStart, safeEnd - 1) },
+                                onIncrement = { onPageRangeChange(safeStart, safeEnd + 1) },
+                                tagPrefix = "page_end"
+                            )
+                        }
+                    }
+                }
+            }
+
+            val ctaEnabled = canTranslate && !isTranslating
+            Button(
+                onClick = onTranslateClick,
+                enabled = ctaEnabled,
+                shape = RoundedCornerShape(14.dp),
+                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 52.dp)
+                    .testTag("translate_button")
+            ) {
+                if (isTranslating) {
+                    CircularProgressIndicator(
+                        color = MaterialTheme.colorScheme.onPrimary,
+                        strokeWidth = 2.5.dp,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = "Menerjemahkan...",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Default.Translate,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = if (canTranslate) "Terjemahkan Dokumen" else "Pilih atau Scan PDF Dahulu",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PageRangeStepper(
+    label: String,
+    value: Int,
+    canDecrement: Boolean,
+    canIncrement: Boolean,
+    onDecrement: () -> Unit,
+    onIncrement: () -> Unit,
+    tagPrefix: String
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        IconButton(
+            onClick = onDecrement,
+            enabled = canDecrement,
+            modifier = Modifier.testTag("${tagPrefix}_minus_button")
+        ) {
+            Icon(
+                imageVector = Icons.Default.Remove,
+                contentDescription = "Kurangi halaman $label",
+                modifier = Modifier.size(16.dp)
+            )
+        }
+        Text(
+            text = value.toString(),
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        IconButton(
+            onClick = onIncrement,
+            enabled = canIncrement,
+            modifier = Modifier.testTag("${tagPrefix}_plus_button")
+        ) {
+            Icon(
+                imageVector = Icons.Default.Add,
+                contentDescription = "Tambah halaman $label",
+                modifier = Modifier.size(16.dp)
+            )
+        }
+    }
+}
+
+@Composable
+fun TranslationFailureAlertCard(
+    failure: TranslationFailureInfo,
+    onRetry: (() -> Unit)? = null,
+    onDismiss: () -> Unit
+) {
+    var showDetail by remember(failure.id) { mutableStateOf(false) }
+    val locationLabel = remember(failure) { failure.buildLocationLabel() }
+
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.errorContainer,
+        border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("translation_failure_alert_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.ErrorOutline,
+                        contentDescription = "Pemberitahuan kegagalan terjemahan",
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text(
+                        text = failure.title,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.error.copy(alpha = 0.16f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.4f))
+                ) {
+                    Text(
+                        text = failure.errorCode,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+            }
+
+            if (!failure.documentName.isNullOrBlank() || locationLabel.isNotBlank()) {
+                val metaLine = buildString {
+                    if (!failure.documentName.isNullOrBlank()) {
+                        append(failure.documentName)
+                    }
+                    if (locationLabel.isNotBlank()) {
+                        if (isNotEmpty()) append(" • ")
+                        append(locationLabel)
+                    }
+                    append(" • ")
+                    append(failure.formattedTime())
+                }
+                Text(
+                    text = metaLine,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.85f)
+                )
+            }
+
+            Text(
+                text = failure.causeSummary,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onErrorContainer
+            )
+
+            Surface(
+                shape = MaterialTheme.shapes.small,
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = "Saran: ${failure.actionableHint}",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(10.dp)
+                )
+            }
+
+            if (!failure.technicalDetail.isNullOrBlank()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .clip(MaterialTheme.shapes.small)
+                        .clickable { showDetail = !showDetail }
+                        .padding(vertical = 4.dp)
+                        .testTag("failure_technical_detail_toggle"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = if (showDetail) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = if (showDetail) "Sembunyikan Detail Teknis" else "Lihat Detail Teknis",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onErrorContainer
+                    )
+                }
+
+                AnimatedVisibility(visible = showDetail) {
+                    Surface(
+                        shape = MaterialTheme.shapes.small,
+                        color = StudioConsoleBg,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = failure.technicalDetail,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFFFCA5A5),
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedButton(
+                    onClick = onDismiss,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("dismiss_failure_alert_button")
+                ) {
+                    Text(
+                        text = "Tutup",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onErrorContainer
+                    )
+                }
+
+                if (onRetry != null) {
+                    Button(
+                        onClick = onRetry,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.error,
+                            contentColor = MaterialTheme.colorScheme.onError
+                        ),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("retry_translation_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Coba Lagi",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 fun TranslationProgressLogCard(
     status: TranslationStatus,
     logs: List<ProcessLogEntry>,
-    onCancelTranslation: () -> Unit
+    onCancelTranslation: () -> Unit,
+    onRetryTranslation: () -> Unit = {},
+    onDismissError: () -> Unit = {}
 ) {
-    if (logs.isEmpty() && status is TranslationStatus.Idle) return
+    @Suppress("UNUSED_EXPRESSION")
+    logs
+
+    // Keep Home uncluttered: only show when actively translating, completed, or reporting an error
+    if (status is TranslationStatus.Idle || status is TranslationStatus.LoadingDocument) return
 
     Card(
-        shape = MaterialTheme.shapes.large,
+        shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(
-            1.2.dp,
+            1.dp,
             when (status) {
-                is TranslationStatus.Error -> StudioRose.copy(alpha = 0.55f)
-                is TranslationStatus.Translating -> StudioIndigo.copy(alpha = 0.55f)
-                is TranslationStatus.Completed -> StudioEmerald.copy(alpha = 0.55f)
+                is TranslationStatus.Error -> MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
+                is TranslationStatus.Translating -> MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
+                is TranslationStatus.Completed -> StudioEmerald.copy(alpha = 0.45f)
                 else -> MaterialTheme.colorScheme.outlineVariant
             }
         ),
@@ -956,130 +1322,141 @@ fun TranslationProgressLogCard(
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                             modifier = Modifier.weight(1f)
                         ) {
                             CircularProgressIndicator(
                                 strokeWidth = 2.5.dp,
-                                color = StudioViolet,
-                                modifier = Modifier.size(16.dp)
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
                             )
                             Text(
                                 text = status.statusMessage,
-                                style = MaterialTheme.typography.labelLarge,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text(
-                                text = "${(status.progressFraction * 100).toInt()}%",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = StudioViolet
-                            )
-                            Button(
-                                onClick = onCancelTranslation,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = StudioRose
-                                ),
-                                contentPadding = ButtonDefaults.TextButtonContentPadding,
-                                modifier = Modifier.testTag("cancel_translation_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Stop,
-                                    contentDescription = "Batalkan proses",
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Batal", style = MaterialTheme.typography.labelSmall)
-                            }
-                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "${(status.progressFraction * 100).toInt()}%",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
                     }
 
                     LinearProgressIndicator(
                         progress = { status.progressFraction.coerceIn(0f, 1f) },
-                        color = StudioViolet,
-                        trackColor = StudioVioletContainer,
+                        color = MaterialTheme.colorScheme.primary,
+                        trackColor = MaterialTheme.colorScheme.primaryContainer,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(7.dp)
+                            .height(6.dp)
                             .clip(CircleShape)
                     )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        TextButton(
+                            onClick = onCancelTranslation,
+                            colors = ButtonDefaults.textButtonColors(contentColor = StudioRose),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("cancel_translation_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Stop,
+                                contentDescription = "Batalkan proses",
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Batalkan", style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
                 }
 
                 is TranslationStatus.Error -> {
-                    Surface(
-                        shape = MaterialTheme.shapes.medium,
-                        color = MaterialTheme.colorScheme.errorContainer,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    val failure = status.failureInfo
+                    if (failure != null) {
+                        TranslationFailureAlertCard(
+                            failure = failure,
+                            onRetry = onRetryTranslation,
+                            onDismiss = onDismissError
+                        )
+                    } else {
+                        Surface(
+                            shape = MaterialTheme.shapes.medium,
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.ErrorOutline,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.error
-                            )
-                            Text(
-                                text = status.message,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onErrorContainer
-                            )
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.ErrorOutline,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.error
+                                    )
+                                    Text(
+                                        text = status.message,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)
+                                ) {
+                                    OutlinedButton(
+                                        onClick = onDismissError,
+                                        modifier = Modifier.heightIn(min = 48.dp)
+                                    ) {
+                                        Text("Tutup", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                    Button(
+                                        onClick = onRetryTranslation,
+                                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                                        modifier = Modifier.heightIn(min = 48.dp)
+                                    ) {
+                                        Text("Coba Lagi", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
+                            }
                         }
                     }
                 }
 
                 is TranslationStatus.Completed -> {
-                    Text(
-                        text = "Terjemahan Selesai • Siap Diunduh",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = StudioEmerald
-                    )
-                }
-
-                else -> {
-                    Text(
-                        text = "Log Aktivitas Dokumen",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-            }
-
-            if (logs.isNotEmpty()) {
-                val logScroll = rememberScrollState()
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 140.dp)
-                        .clip(MaterialTheme.shapes.medium)
-                        .background(StudioConsoleBg)
-                        .padding(10.dp)
-                        .verticalScroll(logScroll),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    logs.forEach { entry ->
-                        val color = when (entry.level) {
-                            LogLevel.INFO -> StudioConsoleText
-                            LogLevel.ACCENT -> StudioIndigoLight
-                            LogLevel.SUCCESS -> StudioEmeraldLight
-                            LogLevel.ERROR -> Color(0xFFFCA5A5)
-                        }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.CheckCircle,
+                            contentDescription = null,
+                            tint = StudioEmerald,
+                            modifier = Modifier.size(20.dp)
+                        )
                         Text(
-                            text = "> ${entry.message}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = color
+                            text = "Terjemahan selesai • Siap dilihat di Pratinjau",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = StudioEmerald
                         )
                     }
                 }
+
+                else -> Unit
             }
         }
     }

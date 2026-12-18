@@ -45,10 +45,17 @@ class ClientSetupViewModel(application: Application) : AndroidViewModel(applicat
     private val _parsedConfig = MutableStateFlow<ClientFirebaseConfig?>(null)
     val parsedConfig: StateFlow<ClientFirebaseConfig?> = _parsedConfig.asStateFlow()
 
+    private fun readClipboardText(context: Context): String? {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            ?: return null
+        val clip = clipboard.primaryClip ?: return null
+        if (clip.itemCount <= 0) return null
+        return clip.getItemAt(0)?.coerceToText(context)?.toString()
+    }
+
     fun pasteConfigFromClipboard() {
         val context = getApplication<Application>()
-        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        val rawText = clipboard.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()
+        val rawText = readClipboardText(context)
 
         when (val result = ClientFirestoreManager.parseJsonConfig(rawText)) {
             is ConfigParseResult.Valid -> {
@@ -75,8 +82,7 @@ class ClientSetupViewModel(application: Application) : AndroidViewModel(applicat
         val context = getApplication<Application>()
 
         val activeConfig = _parsedConfig.value ?: run {
-            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            val rawText = clipboard.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()
+            val rawText = readClipboardText(context)
             when (val parsed = ClientFirestoreManager.parseJsonConfig(rawText)) {
                 is ConfigParseResult.Valid -> {
                     _parsedConfig.value = parsed.config
