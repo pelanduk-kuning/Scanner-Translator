@@ -102,6 +102,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.ai.GeminiAccountIntegrationManager
 import com.example.ai.GeminiAccountIntegrationStatus
 import com.example.auth.GoogleAuthOutcome
+import com.example.auth.lastVerifiedGoogleProfile
 import com.example.auth.signOutGoogleAccount
 import com.example.auth.switchGoogleAccountInteractive
 import com.example.data.DailyTokenQuotaManager
@@ -363,12 +364,18 @@ private fun AuthenticatedStudioHost(
         GeminiAccountIntegrationManager.getInstance(appContext)
     }
 
+    val verifiedGoogleProfile = remember(user.uid) { lastVerifiedGoogleProfile(user.uid) }
     val resolvedEmail = user.email?.takeIf { it.isNotBlank() }
-        ?: user.providerData.firstNotNullOfOrNull { it.email?.takeIf { e -> e.isNotBlank() } }.orEmpty()
+        ?: user.providerData.firstNotNullOfOrNull { it.email?.takeIf { e -> e.isNotBlank() } }
+        ?: verifiedGoogleProfile?.email?.takeIf { it.isNotBlank() }
+        ?: ""
     val resolvedDisplayName = user.displayName?.takeIf { it.isNotBlank() }
-        ?: user.providerData.firstNotNullOfOrNull { it.displayName?.takeIf { n -> n.isNotBlank() } }.orEmpty()
+        ?: user.providerData.firstNotNullOfOrNull { it.displayName?.takeIf { n -> n.isNotBlank() } }
+        ?: verifiedGoogleProfile?.displayName?.takeIf { it.isNotBlank() }
+        ?: ""
     val resolvedPhotoUrl = user.photoUrl?.toString()
         ?: user.providerData.firstNotNullOfOrNull { it.photoUrl?.toString() }
+        ?: verifiedGoogleProfile?.photoUrl
 
     val accountViewModel: AccountViewModel = viewModel(
         key = "account_${user.uid}",
@@ -427,9 +434,10 @@ private fun AuthenticatedStudioHost(
 
         is AccountUiState.NeedsRegistration -> {
             CompleteRegistrationScreen(
-                email = state.email,
-                suggestedName = state.suggestedName,
+                email = state.email.ifBlank { resolvedEmail },
+                suggestedName = state.suggestedName.ifBlank { resolvedDisplayName },
                 isSaving = isSaving,
+                isSwitchingAccount = isSwitchingGoogleAccount,
                 errorMessage = actionError,
                 onSubmitRegistration = { fullName, organization, preferredLanguage ->
                     accountViewModel.completeRegistration(
@@ -437,6 +445,15 @@ private fun AuthenticatedStudioHost(
                         organization = organization,
                         preferredTargetLanguage = preferredLanguage
                     )
+                },
+                onSwitchGoogleAccount = {
+                    if (!isSwitchingGoogleAccount) {
+                        scope.launch {
+                            isSwitchingGoogleAccount = true
+                            switchGoogleAccountInteractive(context)
+                            isSwitchingGoogleAccount = false
+                        }
+                    }
                 },
                 onSignOut = handleSignOut
             )

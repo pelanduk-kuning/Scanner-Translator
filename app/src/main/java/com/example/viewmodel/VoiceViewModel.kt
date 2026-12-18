@@ -33,6 +33,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -354,7 +355,7 @@ class VoiceViewModel(application: Application) : AndroidViewModel(application) {
                     throwable = e,
                     stageLabel = "Terjemahan Teks → Suara (${current.ttsLanguage})",
                     isDeviceOnline = NetworkConnectivityMonitor.isNetworkAvailable(appContext),
-                    engineAttempted = "Gemini AI / Google MT"
+                    engineAttempted = "Layanan Terjemahan"
                 )
                 TranslationFailureNotifier.notifyFailure(appContext, failure)
                 _uiState.update {
@@ -373,7 +374,7 @@ class VoiceViewModel(application: Application) : AndroidViewModel(application) {
                     throwable = e,
                     stageLabel = "Terjemahan Teks → Suara (${current.ttsLanguage})",
                     isDeviceOnline = NetworkConnectivityMonitor.isNetworkAvailable(appContext),
-                    engineAttempted = "Gemini AI / Google MT"
+                    engineAttempted = "Layanan Terjemahan"
                 )
                 TranslationFailureNotifier.notifyFailure(appContext, failure)
                 _uiState.update {
@@ -572,11 +573,24 @@ class VoiceViewModel(application: Application) : AndroidViewModel(application) {
                     val resolvedMime = resolver.getType(uri)
                         ?: guessAudioMimeType(displayName)
 
-                    val rawBytes = resolver.openInputStream(uri)?.use { it.readBytes() }
-                        ?: throw IllegalStateException("Tidak dapat membuka file audio yang dipilih.")
+                    val rawBytes = resolver.openInputStream(uri)?.use { stream ->
+                        val output = ByteArrayOutputStream()
+                        val buffer = ByteArray(16 * 1024)
+                        var totalRead = 0L
+                        while (true) {
+                            val read = stream.read(buffer)
+                            if (read <= 0) break
+                            totalRead += read
+                            if (totalRead > MAX_AUDIO_IMPORT_BYTES) {
+                                throw IllegalArgumentException("Ukuran file audio melebihi batas 15 MB.")
+                            }
+                            output.write(buffer, 0, read)
+                        }
+                        output.toByteArray()
+                    } ?: throw IllegalStateException("Tidak dapat membuka file audio yang dipilih.")
 
-                    if (rawBytes.size.toLong() > MAX_AUDIO_IMPORT_BYTES) {
-                        throw IllegalArgumentException("Ukuran file audio melebihi batas 15 MB.")
+                    if (rawBytes.isEmpty()) {
+                        throw IllegalArgumentException("File audio kosong atau tidak dapat dibaca.")
                     }
                     Triple(displayName, resolvedMime, rawBytes)
                 }
@@ -662,13 +676,34 @@ class VoiceViewModel(application: Application) : AndroidViewModel(application) {
             "Transkripsi Suara ($sourceLang)"
         }
 
+        val isOnlineNow = NetworkConnectivityMonitor.isNetworkAvailable(appContext)
+        if (!isOnlineNow) {
+            val failure = TranslationFailureDiagnostics.diagnose(
+                throwable = java.net.UnknownHostException("Perangkat tidak terhubung ke internet."),
+                stageLabel = stageName,
+                isDeviceOnline = false,
+                documentName = sourceLabel,
+                engineAttempted = "Layanan Terjemahan"
+            )
+            TranslationFailureNotifier.notifyFailure(appContext, failure)
+            _uiState.update {
+                it.copy(
+                    isProcessingAudio = false,
+                    processingLabel = "",
+                    errorMessage = failure.causeSummary,
+                    lastTranslationFailure = failure
+                )
+            }
+            return
+        }
+
         if (!quotaManager.hasGeminiQuotaRemaining()) {
             val failure = TranslationFailureDiagnostics.diagnose(
                 throwable = IllegalStateException("Kuota token AI harian habis."),
                 stageLabel = stageName,
-                isDeviceOnline = NetworkConnectivityMonitor.isNetworkAvailable(appContext),
+                isDeviceOnline = true,
                 documentName = sourceLabel,
-                engineAttempted = "Gemini AI"
+                engineAttempted = "Layanan Terjemahan"
             )
             TranslationFailureNotifier.notifyFailure(appContext, failure)
             _uiState.update {
@@ -697,13 +732,14 @@ class VoiceViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         try {
+            val translateInSingleGeminiCall = shouldTranslate && engineMode != TranslationEngineMode.GOOGLE_MT
             val rawResult = withContext(Dispatchers.IO) {
                 aiRepository.processSpeechAudio(
                     audioBytes = audioBytes,
                     mimeType = mimeType,
                     sourceLang = sourceLang,
                     targetLang = targetLang,
-                    translateOutput = false,
+                    translateOutput = translateInSingleGeminiCall,
                     customGlossary = customGlossary,
                     tone = current.translationTone,
                     onTokensUsed = { used -> quotaManager.recordGeminiTokensUsed(used) }
@@ -711,15 +747,19 @@ class VoiceViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             val finalTranslated = if (shouldTranslate) {
-                translateTextSmart(
-                    text = rawResult.transcript,
-                    sourceLang = rawResult.detectedLanguage.ifBlank { sourceLang },
-                    targetLang = targetLang,
-                    customGlossary = customGlossary,
-                    tone = current.translationTone,
-                    engineMode = engineMode,
-                    preserveNouns = preserveNouns
-                )
+                if (translateInSingleGeminiCall && rawResult.translatedText.isNotBlank()) {
+                    rawResult.translatedText
+                } else {
+                    translateTextSmart(
+                        text = rawResult.transcript,
+                        sourceLang = rawResult.detectedLanguage.ifBlank { sourceLang },
+                        targetLang = targetLang,
+                        customGlossary = customGlossary,
+                        tone = current.translationTone,
+                        engineMode = engineMode,
+                        preserveNouns = preserveNouns
+                    )
+                }
             } else {
                 ""
             }
@@ -773,7 +813,7 @@ class VoiceViewModel(application: Application) : AndroidViewModel(application) {
                 stageLabel = stageName,
                 isDeviceOnline = NetworkConnectivityMonitor.isNetworkAvailable(appContext),
                 documentName = sourceLabel,
-                engineAttempted = "Gemini AI / Google MT"
+                engineAttempted = "Layanan Terjemahan"
             )
             TranslationFailureNotifier.notifyFailure(appContext, failure)
             _uiState.update {
@@ -794,7 +834,7 @@ class VoiceViewModel(application: Application) : AndroidViewModel(application) {
                 stageLabel = stageName,
                 isDeviceOnline = NetworkConnectivityMonitor.isNetworkAvailable(appContext),
                 documentName = sourceLabel,
-                engineAttempted = "Gemini AI / Google MT"
+                engineAttempted = "Layanan Terjemahan"
             )
             TranslationFailureNotifier.notifyFailure(appContext, failure)
             _uiState.update {
@@ -853,7 +893,7 @@ class VoiceViewModel(application: Application) : AndroidViewModel(application) {
                     throwable = e,
                     stageLabel = stageLabel,
                     isDeviceOnline = NetworkConnectivityMonitor.isNetworkAvailable(appContext),
-                    engineAttempted = "Gemini AI / Google MT"
+                    engineAttempted = "Layanan Terjemahan"
                 )
                 TranslationFailureNotifier.notifyFailure(appContext, failure)
                 _uiState.update {
@@ -873,7 +913,7 @@ class VoiceViewModel(application: Application) : AndroidViewModel(application) {
                     throwable = e,
                     stageLabel = stageLabel,
                     isDeviceOnline = NetworkConnectivityMonitor.isNetworkAvailable(appContext),
-                    engineAttempted = "Gemini AI / Google MT"
+                    engineAttempted = "Layanan Terjemahan"
                 )
                 TranslationFailureNotifier.notifyFailure(appContext, failure)
                 _uiState.update {

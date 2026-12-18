@@ -248,7 +248,7 @@ fun GoogleAuthScreen(
                                     modifier = Modifier.size(14.dp)
                                 )
                                 Text(
-                                    text = "Google Mail • Gemini AI Otomatis",
+                                    text = "Registrasi Akun Gmail",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = Color.White,
                                     fontWeight = FontWeight.SemiBold
@@ -263,7 +263,7 @@ fun GoogleAuthScreen(
                             textAlign = TextAlign.Center
                         )
                         Text(
-                            text = "Daftar atau masuk dengan akun Google Mail Anda untuk integrasi otomatis Gemini AI dan terjemahan dokumen PDF presisi.",
+                            text = "Daftar atau masuk dengan akun Gmail Anda untuk menyimpan profil, glosarium, dan riwayat terjemahan di cloud.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = Color.White.copy(alpha = 0.9f),
                             textAlign = TextAlign.Center
@@ -290,16 +290,10 @@ fun GoogleAuthScreen(
                             fontWeight = FontWeight.Bold
                         )
                         RegistrationBenefitRow(
-                            icon = Icons.Default.AutoAwesome,
-                            accent = StudioEmerald,
-                            title = "Otomatis Terintegrasi Gemini AI",
-                            subtitle = "Setiap akun Google Mail yang terdaftar langsung terhubung ke Gemini AI tanpa API key, lengkap dengan +50.000 token bonus pribadi."
-                        )
-                        RegistrationBenefitRow(
                             icon = Icons.Default.CloudDone,
                             accent = StudioIndigo,
-                            title = "Profil & Preferensi Tersimpan di Cloud",
-                            subtitle = "Nama, instansi, dan bahasa target terjemahan otomatis tersinkronisasi."
+                            title = "Profil & Riwayat Tersimpan di Cloud",
+                            subtitle = "Nama, instansi, istilah khusus, dan riwayat terjemahan otomatis tersinkronisasi."
                         )
                         RegistrationBenefitRow(
                             icon = Icons.Default.DocumentScanner,
@@ -382,7 +376,7 @@ fun GoogleAuthScreen(
                                     )
                                     Spacer(modifier = Modifier.size(12.dp))
                                     Text(
-                                        text = "Menghubungkan Google Mail...",
+                                        text = "Menghubungkan Akun Gmail...",
                                         style = MaterialTheme.typography.labelLarge,
                                         fontWeight = FontWeight.Bold,
                                         color = Color.White
@@ -404,7 +398,7 @@ fun GoogleAuthScreen(
                                     }
                                     Spacer(modifier = Modifier.size(12.dp))
                                     Text(
-                                        text = "Daftar / Masuk dengan Google Mail",
+                                        text = "Daftar / Masuk dengan Gmail",
                                         style = MaterialTheme.typography.labelLarge,
                                         fontWeight = FontWeight.Bold,
                                         color = Color.White
@@ -487,9 +481,23 @@ fun CompleteRegistrationScreen(
     errorMessage: String?,
     onSubmitRegistration: (fullName: String, organization: String, preferredTargetLanguage: String) -> Unit,
     onSignOut: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isSwitchingAccount: Boolean = false,
+    onSwitchGoogleAccount: (() -> Unit)? = null
 ) {
-    var fullName by rememberSaveable(suggestedName) { mutableStateOf(suggestedName) }
+    val defaultName = remember(suggestedName, email) {
+        suggestedName.trim().ifBlank {
+            email.substringBefore('@')
+                .replace(Regex("[._\\-]+"), " ")
+                .trim()
+                .split(" ")
+                .filter { it.isNotBlank() }
+                .joinToString(" ") { part ->
+                    part.replaceFirstChar { ch -> ch.uppercase() }
+                }
+        }
+    }
+    var fullName by rememberSaveable(defaultName) { mutableStateOf(defaultName) }
     var organization by rememberSaveable { mutableStateOf("") }
     var selectedLanguage by rememberSaveable { mutableStateOf("Indonesian") }
     var languageMenuExpanded by remember { mutableStateOf(false) }
@@ -574,24 +582,18 @@ fun CompleteRegistrationScreen(
                             )
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Google Mail Terverifikasi • Integrasi Gemini AI Otomatis",
+                                    text = "Akun Gmail Terverifikasi",
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = StudioOnEmeraldContainer
                                 )
                                 Text(
-                                    text = email,
+                                    text = email.ifBlank { "Akun Google aktif" },
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.SemiBold,
                                     color = StudioOnEmeraldContainer,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = "+50.000 token Gemini AI pribadi langsung aktif saat registrasi selesai",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = StudioEmerald
                                 )
                             }
                         }
@@ -751,20 +753,39 @@ fun CompleteRegistrationScreen(
                         }
                     }
 
-                    TextButton(
-                        onClick = onSignOut,
-                        enabled = !isSaving,
-                        modifier = Modifier
-                            .align(Alignment.CenterHorizontally)
-                            .testTag("switch_google_account_button")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.Logout,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.size(6.dp))
-                        Text("Ganti Akun Google")
+                        if (onSwitchGoogleAccount != null) {
+                            TextButton(
+                                onClick = onSwitchGoogleAccount,
+                                enabled = !isSaving && !isSwitchingAccount,
+                                modifier = Modifier.testTag("switch_google_account_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.SwapHoriz,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.size(6.dp))
+                                Text(if (isSwitchingAccount) "Membuka Gmail..." else "Ganti Akun Gmail")
+                            }
+                        }
+                        TextButton(
+                            onClick = onSignOut,
+                            enabled = !isSaving && !isSwitchingAccount,
+                            modifier = Modifier.testTag("cancel_registration_sign_out_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.Logout,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.size(6.dp))
+                            Text("Keluar")
+                        }
                     }
                 }
             }

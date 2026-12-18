@@ -142,7 +142,12 @@ fun FullScreenTranslatedReaderDialog(
     var activeTab by remember { mutableStateOf(FullScreenReaderTab.TRANSLATED) }
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
-    var editableText by remember(currentPageIndex, translatedText) { mutableStateOf(translatedText) }
+    var editableText by remember(currentPageIndex) { mutableStateOf(translatedText) }
+    LaunchedEffect(currentPageIndex, translatedText) {
+        if (translatedText != editableText) {
+            editableText = translatedText
+        }
+    }
     var copiedNotice by remember { mutableStateOf(false) }
 
     // Android built-in TextToSpeech engine
@@ -240,7 +245,7 @@ fun FullScreenTranslatedReaderDialog(
         originalBitmap
     } else {
         translatedBitmap
-    }
+    }?.takeIf { !it.isRecycled }
     val imageBitmap = remember(displayedBitmap) { displayedBitmap?.asImageBitmap() }
 
     Dialog(

@@ -441,7 +441,7 @@ fun VoiceStudioPane(
                         strokeWidth = 2.5.dp
                     )
                     Text(
-                        text = state.processingLabel.ifBlank { "Memproses suara dengan Gemini AI..." },
+                        text = state.processingLabel.ifBlank { "Memproses suara..." },
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onPrimaryContainer
@@ -752,7 +752,7 @@ private fun SpeechToSpeechSection(
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "Tekan salah satu tombol mikrofon di bawah, ucapkan kalimat, lalu tekan Selesai. Gemini AI akan mengenali suara, menerjemahkan, dan membacakannya secara otomatis.",
+                            text = "Tekan salah satu tombol mikrofon di bawah, ucapkan kalimat, lalu tekan Selesai. Aplikasi akan mengenali suara, menerjemahkan, dan membacakannya secara otomatis.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center

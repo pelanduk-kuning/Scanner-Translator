@@ -51,12 +51,18 @@ class UserAccountRepository(
                 }
             }
             .catch { throwable ->
-                val firestoreException = (throwable as? FirebaseFirestoreException)
-                    ?: (throwable.cause as? FirebaseFirestoreException)
+                val firestoreException = generateSequence(throwable) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .firstOrNull()
+                if (firestoreException == null && throwable is CancellationException) {
+                    throw throwable
+                }
                 val errorToLog = firestoreException
                     ?: (throwable as? Exception)
                     ?: RuntimeException(throwable)
-                handleFirestoreError(errorToLog, OperationType.GET, docPath)
+                if (Firebase.auth.currentUser?.uid == userId) {
+                    handleFirestoreError(errorToLog, OperationType.GET, docPath)
+                }
                 throw errorToLog
             }
     }

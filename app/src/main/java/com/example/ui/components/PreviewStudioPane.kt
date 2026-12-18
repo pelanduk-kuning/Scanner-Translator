@@ -280,7 +280,6 @@ fun PreviewStudioPane(
                     .fillMaxWidth()
             ) {
                 val viewportWidth = maxWidth
-                val isWideViewport = viewportWidth >= 600.dp
 
                 Box(
                     modifier = Modifier
@@ -307,41 +306,14 @@ fun PreviewStudioPane(
                             .padding(16.dp),
                         contentAlignment = Alignment.TopCenter
                     ) {
-                        val baseCardWidth = if (previewMode == PreviewMode.SPLIT && isWideViewport) {
-                            ((viewportWidth - 48.dp) / 2f) * zoomScale
-                        } else {
-                            (viewportWidth - 32.dp).coerceAtMost(560.dp) * zoomScale
-                        }
+                        val baseCardWidth = (viewportWidth - 32.dp).coerceAtMost(560.dp) * zoomScale
 
-                        if (previewMode == PreviewMode.SPLIT && isWideViewport) {
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(16.dp),
-                                verticalAlignment = Alignment.Top
-                            ) {
-                                DocumentPageFrame(
-                                    badgeTitle = "Dokumen Asli",
-                                    isTranslatedFrame = false,
-                                    bitmap = originalBitmap,
-                                    isTranslating = false,
-                                    onTranslateClick = onTranslateClick,
-                                    modifier = Modifier.width(baseCardWidth)
-                                )
-                                DocumentPageFrame(
-                                    badgeTitle = null,
-                                    isTranslatedFrame = true,
-                                    bitmap = translatedBitmap,
-                                    isTranslating = translationStatus is TranslationStatus.Translating,
-                                    onTranslateClick = onTranslateClick,
-                                    onOpenFullScreen = if (translatedBitmap != null) onOpenFullScreenTranslation else null,
-                                    modifier = Modifier.width(baseCardWidth)
-                                )
-                            }
-                        } else {
-                            Column(
-                                verticalArrangement = Arrangement.spacedBy(16.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                if (previewMode == PreviewMode.ORIGINAL || previewMode == PreviewMode.SPLIT) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(16.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            when (previewMode) {
+                                PreviewMode.ORIGINAL -> {
                                     DocumentPageFrame(
                                         badgeTitle = "Dokumen Asli",
                                         isTranslatedFrame = false,
@@ -352,7 +324,7 @@ fun PreviewStudioPane(
                                         modifier = Modifier.width(baseCardWidth)
                                     )
                                 }
-                                if (previewMode == PreviewMode.TRANSLATED || previewMode == PreviewMode.SPLIT) {
+                                PreviewMode.TRANSLATED -> {
                                     DocumentPageFrame(
                                         badgeTitle = null,
                                         isTranslatedFrame = true,
@@ -436,9 +408,10 @@ private fun DocumentPageFrame(
                     }
                 )
         ) {
-            if (bitmap != null) {
+            val activeBitmap = bitmap?.takeIf { !it.isRecycled }
+            if (activeBitmap != null) {
                 Box(modifier = Modifier.fillMaxWidth()) {
-                    val imageBitmap = remember(bitmap) { bitmap.asImageBitmap() }
+                    val imageBitmap = remember(activeBitmap) { activeBitmap.asImageBitmap() }
                     Image(
                         bitmap = imageBitmap,
                         contentDescription = badgeTitle ?: if (isTranslatedFrame) "Hasil terjemahan" else "Dokumen asli",
@@ -515,7 +488,7 @@ private fun DocumentPageFrame(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "Tekan tombol di bawah untuk memproses halaman ini dengan Gemini AI.",
+                                text = "Tekan tombol di bawah untuk menerjemahkan halaman ini.",
                                 style = MaterialTheme.typography.bodySmall,
                                 textAlign = TextAlign.Center,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant

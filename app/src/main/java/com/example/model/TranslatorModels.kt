@@ -41,7 +41,6 @@ enum class ScanFilterType(val label: String, val subtitle: String) {
 }
 
 enum class PreviewMode(val label: String) {
-    SPLIT("Bandingkan"),
     TRANSLATED("Terjemahan"),
     ORIGINAL("Asli")
 }
@@ -185,7 +184,9 @@ data class TranslatedTextBlock(
 data class PageTranslationResult(
     val pageIndex: Int,
     val blocks: List<TranslatedTextBlock>,
-    val preservedNouns: List<String>
+    val preservedNouns: List<String>,
+    val payloadBytes: Int = 0,
+    val usedTextExtraction: Boolean = false
 )
 
 data class ScannedPageItem(

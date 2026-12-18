@@ -6,6 +6,7 @@ import com.example.model.PageTranslationResult
 import com.example.model.TextAlignStyle
 import com.example.model.TextFontStyle
 import com.example.model.TranslatedTextBlock
+import com.example.pdf.ExtractedPdfTextBlock
 import com.google.mlkit.common.model.DownloadConditions
 import com.google.mlkit.common.model.RemoteModelManager
 import com.google.mlkit.nl.languageid.LanguageIdentification
@@ -18,6 +19,7 @@ import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -26,6 +28,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
 import java.util.Locale
 
 private const val TAG = "GoogleMtEngine"
@@ -257,6 +260,144 @@ class GoogleMtTranslationEngine {
         }
     }
 
+    /**
+     * Translates pre-extracted selectable PDF text blocks on [Dispatchers.IO] without running OCR.
+     */
+    suspend fun translateExtractedTextBlocks(
+        pageIndex: Int,
+        extractedBlocks: List<ExtractedPdfTextBlock>,
+        sourceLang: String,
+        targetLang: String,
+        customGlossary: String,
+        preserveNouns: Boolean,
+        isOffline: Boolean = false,
+        onProgressStatus: (String) -> Unit = {}
+    ): PageTranslationResult = withContext(Dispatchers.IO) {
+        val targetCode = toMlKitLanguageCode(targetLang)
+            ?: throw IllegalArgumentException("Bahasa tujuan '$targetLang' belum didukung Google MT.")
+        if (extractedBlocks.isEmpty()) {
+            return@withContext PageTranslationResult(
+                pageIndex = pageIndex,
+                blocks = emptyList(),
+                preservedNouns = emptyList(),
+                payloadBytes = 0,
+                usedTextExtraction = true
+            )
+        }
+
+        val payloadBytes = extractedBlocks.sumOf { it.text.toByteArray(Charsets.UTF_8).size }
+        val fullPageSample = extractedBlocks.joinToString(" ") { it.text }.take(800)
+        val sourceCode = if (sourceLang.equals("Auto-Detect", ignoreCase = true) || sourceLang.isBlank()) {
+            detectLanguageCode(fullPageSample, targetCode)
+        } else {
+            toMlKitLanguageCode(sourceLang) ?: detectLanguageCode(fullPageSample, targetCode)
+        }
+
+        val glossaryTerms = parseGlossaryTerms(customGlossary)
+        val preservedNouns = linkedSetOf<String>()
+
+        if (sourceCode == targetCode) {
+            val sameBlocks = extractedBlocks.map { src ->
+                TranslatedTextBlock(
+                    originalText = src.text,
+                    translatedText = src.text,
+                    yMin = src.yMin,
+                    xMin = src.xMin,
+                    yMax = src.yMax,
+                    xMax = src.xMax,
+                    fontStyle = src.fontStyle,
+                    isBold = src.isBold,
+                    isItalic = src.isItalic,
+                    alignment = src.alignment
+                )
+            }
+            return@withContext PageTranslationResult(
+                pageIndex = pageIndex,
+                blocks = sameBlocks,
+                preservedNouns = emptyList(),
+                payloadBytes = payloadBytes,
+                usedTextExtraction = true
+            )
+        }
+
+        onProgressStatus(
+            if (isOffline) {
+                "Mode Offline: Menerjemahkan teks halaman ${pageIndex + 1}..."
+            } else {
+                "Menerjemahkan teks halaman ${pageIndex + 1}..."
+            }
+        )
+
+        val options = TranslatorOptions.Builder()
+            .setSourceLanguage(sourceCode)
+            .setTargetLanguage(targetCode)
+            .build()
+        val translator = Translation.getClient(options)
+        try {
+            ensureTranslatorReady(
+                translator = translator,
+                sourceCode = sourceCode,
+                targetCode = targetCode,
+                isOffline = isOffline
+            )
+            currentCoroutineContext().ensureActive()
+
+            val translateSemaphore = Semaphore(4)
+            val results = coroutineScope {
+                extractedBlocks.map { src ->
+                    async {
+                        translateSemaphore.withPermit {
+                            currentCoroutineContext().ensureActive()
+                            val rawText = src.text
+                            val detectedForBlock = mutableListOf<String>()
+                            val translated = if (isPureNumericOrSymbol(rawText)) {
+                                rawText
+                            } else {
+                                val plan = ProperNounProtector.protect(
+                                    text = rawText,
+                                    sourceLangCode = sourceCode,
+                                    customGlossaryTerms = glossaryTerms,
+                                    preserveProperNouns = preserveNouns
+                                )
+                                detectedForBlock.addAll(plan.detectedTerms)
+                                if (plan.skipTranslation) {
+                                    rawText
+                                } else {
+                                    val out = translator.translate(plan.maskedText).await()
+                                    ProperNounProtector.restore(out, plan).trim().ifBlank { rawText }
+                                }
+                            }
+                            TranslatedTextBlock(
+                                originalText = rawText,
+                                translatedText = translated,
+                                yMin = src.yMin,
+                                xMin = src.xMin,
+                                yMax = src.yMax,
+                                xMax = src.xMax,
+                                fontStyle = src.fontStyle,
+                                isBold = src.isBold,
+                                isItalic = src.isItalic,
+                                alignment = src.alignment
+                            ) to detectedForBlock
+                        }
+                    }
+                }.awaitAll()
+            }
+
+            val translatedBlocks = results.map { it.first }
+            results.forEach { (_, nouns) -> preservedNouns.addAll(nouns) }
+            PageTranslationResult(
+                pageIndex = pageIndex,
+                blocks = translatedBlocks,
+                preservedNouns = preservedNouns.toList(),
+                payloadBytes = payloadBytes,
+                usedTextExtraction = true
+            )
+        } finally {
+            runCatching { translator.close() }
+        }
+    }
+
     suspend fun translatePageBitmap(
         pageIndex: Int,
         pageBitmap: Bitmap,
@@ -267,7 +408,7 @@ class GoogleMtTranslationEngine {
         preserveLayout: Boolean,
         isOffline: Boolean = false,
         onProgressStatus: (String) -> Unit = {}
-    ): PageTranslationResult {
+    ): PageTranslationResult = withContext(Dispatchers.IO) {
         val targetCode = toMlKitLanguageCode(targetLang)
             ?: throw IllegalArgumentException("Bahasa tujuan '$targetLang' belum didukung Google MT.")
 
@@ -376,7 +517,7 @@ class GoogleMtTranslationEngine {
         }
 
         if (regions.isEmpty()) {
-            return PageTranslationResult(
+            return@withContext PageTranslationResult(
                 pageIndex = pageIndex,
                 blocks = emptyList(),
                 preservedNouns = emptyList()
@@ -417,7 +558,7 @@ class GoogleMtTranslationEngine {
                     alignment = region.alignment
                 )
             }
-            return PageTranslationResult(
+            return@withContext PageTranslationResult(
                 pageIndex = pageIndex,
                 blocks = sameLangBlocks,
                 preservedNouns = preservedNouns.toList()
@@ -437,7 +578,7 @@ class GoogleMtTranslationEngine {
             .build()
         val translator = Translation.getClient(options)
 
-        return try {
+        try {
             ensureTranslatorReady(
                 translator = translator,
                 sourceCode = sourceCode,

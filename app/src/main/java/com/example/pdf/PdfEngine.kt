@@ -20,6 +20,7 @@ import com.example.model.TextFontStyle
 import com.example.model.TranslatedTextBlock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import kotlin.math.abs
@@ -59,29 +60,31 @@ object PdfEngine {
     }
 
     /**
-     * Renders a single PDF page to a crisp ARGB_8888 Bitmap scaled to [targetWidthPx] on white paper.
+     * Renders a single PDF page on [Dispatchers.IO] to a crisp ARGB_8888 Bitmap on white paper
+     * with its longest edge capped at [maxDimensionPx] (default 1440px, within 1280-1600px).
      */
     suspend fun renderPageBitmap(
         pdfFile: File,
         pageIndex: Int,
-        targetWidthPx: Int = 1240
+        maxDimensionPx: Int = 1440
     ): Bitmap = withContext(Dispatchers.IO) {
         ParcelFileDescriptor.open(pdfFile, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
             PdfRenderer(pfd).use { renderer ->
                 val safeIdx = pageIndex.coerceIn(0, max(0, renderer.pageCount - 1))
-                renderPageFromOpenRenderer(renderer, safeIdx, targetWidthPx)
+                renderPageFromOpenRenderer(renderer, safeIdx, maxDimensionPx)
             }
         }
     }
 
     /**
-     * Batch-renders multiple PDF pages using a single [PdfRenderer] session to avoid repeated
-     * file-descriptor and PDF parser overhead during multi-page translations.
+     * Batch-renders multiple PDF pages on [Dispatchers.IO] using a single [PdfRenderer] session
+     * with longest edge capped at [maxDimensionPx] (default 1440px) to avoid repeated file
+     * descriptor overhead and keep memory usage compact.
      */
     suspend fun renderPageBitmaps(
         pdfFile: File,
         pageIndices: List<Int>,
-        targetWidthPx: Int = 1240
+        maxDimensionPx: Int = 1440
     ): Map<Int, Bitmap> = withContext(Dispatchers.IO) {
         if (pageIndices.isEmpty()) return@withContext emptyMap()
         val result = linkedMapOf<Int, Bitmap>()
@@ -90,22 +93,68 @@ object PdfEngine {
                 val maxIdx = max(0, renderer.pageCount - 1)
                 for (rawIdx in pageIndices.distinct()) {
                     val safeIdx = rawIdx.coerceIn(0, maxIdx)
-                    result[safeIdx] = renderPageFromOpenRenderer(renderer, safeIdx, targetWidthPx)
+                    result[safeIdx] = renderPageFromOpenRenderer(renderer, safeIdx, maxDimensionPx)
                 }
             }
         }
         result
     }
 
+    /**
+     * Scales a rendered page [Bitmap] to at most [maxDimensionPx] (clamped to 1280..1600px)
+     * and compresses it to JPEG with [quality] (clamped to 75..80) on [Dispatchers.IO].
+     * Automatically steps down to quality 75 if a dense scan exceeds 320 KB.
+     */
+    suspend fun compressBitmapToJpeg(
+        source: Bitmap,
+        maxDimensionPx: Int = 1280,
+        quality: Int = 78
+    ): ByteArray = withContext(Dispatchers.IO) {
+        val cappedMaxDim = maxDimensionPx.coerceIn(1280, 1600)
+        val clampedQuality = quality.coerceIn(75, 80)
+        val srcW = source.width.coerceAtLeast(1)
+        val srcH = source.height.coerceAtLeast(1)
+        val longest = max(srcW, srcH)
+        var scaled: Bitmap? = null
+        try {
+            val targetBitmap = if (longest > cappedMaxDim) {
+                val ratio = cappedMaxDim.toFloat() / longest.toFloat()
+                val dstW = (srcW * ratio).roundToInt().coerceAtLeast(1)
+                val dstH = (srcH * ratio).roundToInt().coerceAtLeast(1)
+                Bitmap.createScaledBitmap(source, dstW, dstH, true).also { scaled = it }
+            } else {
+                source
+            }
+            val out = ByteArrayOutputStream(64 * 1024)
+            targetBitmap.compress(Bitmap.CompressFormat.JPEG, clampedQuality, out)
+            val bytes = out.toByteArray()
+            if (bytes.size > 320 * 1024 && clampedQuality > 75) {
+                val tighterOut = ByteArrayOutputStream(64 * 1024)
+                targetBitmap.compress(Bitmap.CompressFormat.JPEG, 75, tighterOut)
+                tighterOut.toByteArray()
+            } else {
+                bytes
+            }
+        } finally {
+            scaled?.let { bmp ->
+                if (bmp !== source && !bmp.isRecycled) {
+                    bmp.recycle()
+                }
+            }
+        }
+    }
+
     private fun renderPageFromOpenRenderer(
         renderer: PdfRenderer,
         pageIndex: Int,
-        targetWidthPx: Int
+        maxDimensionPx: Int
     ): Bitmap {
         return renderer.openPage(pageIndex).use { page ->
-            val aspect = page.height.toFloat() / max(1, page.width).toFloat()
-            val width = targetWidthPx
-            val height = max(1, (width * aspect).roundToInt())
+            val srcW = max(1, page.width).toFloat()
+            val srcH = max(1, page.height).toFloat()
+            val scale = maxDimensionPx.toFloat() / max(srcW, srcH)
+            val width = max(1, (srcW * scale).roundToInt())
+            val height = max(1, (srcH * scale).roundToInt())
             val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(bitmap)
             canvas.drawColor(Color.WHITE)
@@ -368,7 +417,7 @@ object PdfEngine {
             blocks.filter { block ->
                 val trans = block.translatedText.trim()
                 val orig = block.originalText.trim()
-                trans.isNotEmpty() && !trans.equals(orig, ignoreCase = false)
+                trans.isNotEmpty() && (orig.isEmpty() || !trans.equals(orig, ignoreCase = false))
             }
         )
         if (filteredBlocks.isEmpty()) return@withContext out

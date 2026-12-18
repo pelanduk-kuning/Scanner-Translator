@@ -397,7 +397,8 @@ fun ScannerModalDialog(
                 }
             } else {
                 val selectedItem = pages.getOrNull(selectedIndex)
-                val displayBitmap = capturedPreviewBitmap ?: selectedItem?.processedBitmap
+                val displayBitmap = (capturedPreviewBitmap ?: selectedItem?.processedBitmap)
+                    ?.takeIf { !it.isRecycled }
                 if (displayBitmap != null) {
                     val imageBmp = remember(displayBitmap) { displayBitmap.asImageBitmap() }
                     Image(
@@ -474,11 +475,6 @@ fun ScannerModalDialog(
                     }
 
                     // Active target language auto-translate pill
-                    val activeScanEngineLabel = when {
-                        !isDeviceOnline -> "Offline • Google MT"
-                        !hasGeminiQuotaRemaining -> "Google MT Otomatis"
-                        else -> "Gemini AI"
-                    }
                     val pillAccentColor = when {
                         !isDeviceOnline -> Color(0xFFFBBF24)
                         !hasGeminiQuotaRemaining -> Color(0xFF38BDF8)
@@ -505,10 +501,11 @@ fun ScannerModalDialog(
                                 modifier = Modifier.size(15.dp)
                             )
                             Text(
-                                text = if (autoTranslateOnScan) {
-                                    "$activeScanEngineLabel → $targetLangLabel"
-                                } else {
-                                    "Multi-Hal (${pages.size}) • $activeScanEngineLabel → $targetLangLabel"
+                                text = when {
+                                    autoTranslateOnScan && !isDeviceOnline -> "Offline → $targetLangLabel"
+                                    autoTranslateOnScan -> "Terjemahan Otomatis → $targetLangLabel"
+                                    !isDeviceOnline -> "Multi-Hal (${pages.size}) • Offline → $targetLangLabel"
+                                    else -> "Multi-Hal (${pages.size}) → $targetLangLabel"
                                 },
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.SemiBold,
@@ -676,9 +673,9 @@ fun ScannerModalDialog(
                     ) {
                         Text(
                             text = when {
-                                !isDeviceOnline -> "Perangkat offline • hasil scan otomatis diterjemahkan dengan Google MT"
-                                !hasGeminiQuotaRemaining -> "Kuota Gemini habis • hasil scan otomatis beralih ke Google MT"
-                                autoTranslateOnScan -> "Scan otomatis pakai Gemini AI • beralih ke Google MT saat kuota habis/offline"
+                                !isDeviceOnline -> "Perangkat offline • hasil scan tetap diterjemahkan otomatis"
+                                !hasGeminiQuotaRemaining -> "Mode cadangan aktif • hasil scan tetap diterjemahkan otomatis"
+                                autoTranslateOnScan -> "Arahkan kamera ke dokumen, lalu tekan tombol untuk terjemahkan otomatis"
                                 else -> "Mode multi-halaman • Jepret / unggah foto lalu tekan Selesai & Buat PDF"
                             },
                             style = MaterialTheme.typography.labelSmall,
@@ -718,9 +715,9 @@ fun ScannerModalDialog(
                             Text(
                                 text = if (isCompiling) {
                                     when {
-                                        !isDeviceOnline -> "Mode Offline: Menerjemahkan dengan Google MT..."
-                                        !hasGeminiQuotaRemaining -> "Kuota Gemini Habis: Beralih ke Google MT..."
-                                        else -> "Menyiapkan Terjemahan Gemini AI..."
+                                        !isDeviceOnline -> "Mode Offline: Menerjemahkan dokumen..."
+                                        !hasGeminiQuotaRemaining -> "Menyiapkan Terjemahan Otomatis..."
+                                        else -> "Menyiapkan Terjemahan Dokumen..."
                                     }
                                 } else {
                                     "Memuat Foto Dokumen..."
@@ -800,7 +797,7 @@ fun ScannerModalDialog(
                         itemsIndexed(pages, key = { _, item -> item.id }) { index, item ->
                             val isSelected = index == selectedIndex
                             val thumbBmp = remember(item.processedBitmap) {
-                                item.processedBitmap.asImageBitmap()
+                                item.processedBitmap.takeIf { !it.isRecycled }?.asImageBitmap()
                             }
                             Box(
                                 modifier = Modifier
@@ -816,12 +813,14 @@ fun ScannerModalDialog(
                                         currentView = FullScreenScannerView.PREVIEW
                                     }
                             ) {
-                                Image(
-                                    bitmap = thumbBmp,
-                                    contentDescription = "Halaman scan ${index + 1}",
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
-                                )
+                                if (thumbBmp != null) {
+                                    Image(
+                                        bitmap = thumbBmp,
+                                        contentDescription = "Halaman scan ${index + 1}",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
                                 Surface(
                                     shape = RoundedCornerShape(4.dp),
                                     color = Color.Black.copy(alpha = 0.72f),
@@ -1046,16 +1045,38 @@ fun ScannerModalDialog(
                                         ContextCompat.getMainExecutor(context),
                                         object : ImageCapture.OnImageCapturedCallback() {
                                             override fun onCaptureSuccess(image: ImageProxy) {
+                                                val capturedBytesAndRot = try {
+                                                    if (image.planes.isEmpty()) {
+                                                        null
+                                                    } else {
+                                                        val buffer = image.planes[0].buffer
+                                                        val bytes = ByteArray(buffer.remaining())
+                                                        buffer.get(bytes)
+                                                        bytes to image.imageInfo.rotationDegrees
+                                                    }
+                                                } catch (e: Exception) {
+                                                    Log.e(TAG, "Failed to read captured image buffer", e)
+                                                    null
+                                                } finally {
+                                                    image.close()
+                                                }
+
                                                 captureScope.launch {
-                                                    val bmp = withContext(Dispatchers.Default) {
-                                                        try {
-                                                            imageProxyToBitmap(image, maxDimension = 2048)
-                                                        } catch (e: Exception) {
-                                                            Log.e(TAG, "Failed to decode captured image", e)
-                                                            null
-                                                        } finally {
-                                                            image.close()
+                                                    val bmp = if (capturedBytesAndRot != null) {
+                                                        withContext(Dispatchers.Default) {
+                                                            try {
+                                                                decodeCapturedBytesToBitmap(
+                                                                    bytes = capturedBytesAndRot.first,
+                                                                    rotationDegrees = capturedBytesAndRot.second,
+                                                                    maxDimension = 2048
+                                                                )
+                                                            } catch (e: Exception) {
+                                                                Log.e(TAG, "Failed to decode captured image", e)
+                                                                null
+                                                            }
                                                         }
+                                                    } else {
+                                                        null
                                                     }
                                                     isCapturing = false
                                                     if (bmp != null) {
@@ -1285,11 +1306,12 @@ private fun DocumentCornerGuides(modifier: Modifier = Modifier) {
     }
 }
 
-private fun imageProxyToBitmap(image: ImageProxy, maxDimension: Int = 2048): Bitmap? {
-    if (image.planes.isEmpty()) return null
-    val buffer = image.planes[0].buffer
-    val bytes = ByteArray(buffer.remaining())
-    buffer.get(bytes)
+private fun decodeCapturedBytesToBitmap(
+    bytes: ByteArray,
+    rotationDegrees: Int,
+    maxDimension: Int = 2048
+): Bitmap? {
+    if (bytes.isEmpty()) return null
 
     val boundsOptions = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, boundsOptions)
@@ -1304,9 +1326,8 @@ private fun imageProxyToBitmap(image: ImageProxy, maxDimension: Int = 2048): Bit
 
     val decodeOptions = BitmapFactory.Options().apply { inSampleSize = sampleSize }
     val raw = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOptions) ?: return null
-    val rotation = image.imageInfo.rotationDegrees
-    return if (rotation != 0) {
-        val matrix = Matrix().apply { postRotate(rotation.toFloat()) }
+    return if (rotationDegrees != 0) {
+        val matrix = Matrix().apply { postRotate(rotationDegrees.toFloat()) }
         val rotated = Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, matrix, true)
         if (rotated !== raw) {
             raw.recycle()

@@ -61,18 +61,19 @@ class AccountViewModel(
                     }
                 }
                 .catch { throwable ->
-                    val firestoreException = (throwable as? FirebaseFirestoreException)
-                        ?: (throwable.cause as? FirebaseFirestoreException)
+                    val firestoreException = generateSequence(throwable) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
                     if (throwable is CancellationException && firestoreException == null) {
                         throw throwable
                     }
                     val friendlyMessage = when (firestoreException?.code) {
                         FirebaseFirestoreException.Code.PERMISSION_DENIED ->
-                            "Akses data akun ditolak. Silakan masuk ulang dengan akun Google Anda."
+                            "Akses data akun ditolak. Silakan masuk ulang dengan akun Gmail Anda."
                         FirebaseFirestoreException.Code.UNAVAILABLE ->
                             "Tidak dapat terhubung ke server. Periksa koneksi internet Anda."
                         else ->
-                            throwable.localizedMessage ?: "Gagal memuat profil akun."
+                            firestoreException?.localizedMessage ?: throwable.localizedMessage ?: "Gagal memuat profil akun."
                     }
                     emit(AccountUiState.Error(friendlyMessage))
                 }
@@ -174,22 +175,25 @@ class AccountViewModel(
             _isSaving.value = false
             result.onSuccess {
                 refreshDailyQuota()
-                val bonusAwarded = quotaManager?.let { manager ->
+                quotaManager?.let { manager ->
                     withContext(Dispatchers.IO) {
                         manager.setActiveAccount(userId, authEmail)
                         manager.grantRegistrationBonus(userId)
                     }
-                } == true
-                _actionSuccess.value = if (bonusAwarded) {
-                    val bonusText = DailyTokenQuotaState.formatTokenCount(
-                        DailyTokenQuotaManager.REGISTRATION_BONUS_TOKENS
-                    )
-                    "Registrasi berhasil! +$bonusText token bonus telah ditambahkan."
-                } else {
-                    "Registrasi akun Google Mail berhasil disimpan!"
                 }
+                _actionSuccess.value = "Registrasi akun Gmail berhasil disimpan!"
             }.onFailure { error ->
-                _actionError.value = error.localizedMessage ?: "Gagal menyimpan registrasi akun."
+                val firestoreException = generateSequence(error) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .firstOrNull()
+                _actionError.value = when (firestoreException?.code) {
+                    FirebaseFirestoreException.Code.PERMISSION_DENIED ->
+                        "Izin penyimpanan akun ditolak. Silakan keluar lalu masuk kembali dengan akun Gmail Anda."
+                    FirebaseFirestoreException.Code.UNAVAILABLE ->
+                        "Koneksi ke server terputus. Periksa internet Anda lalu coba lagi."
+                    else ->
+                        error.localizedMessage ?: "Gagal menyimpan registrasi akun."
+                }
             }
         }
     }

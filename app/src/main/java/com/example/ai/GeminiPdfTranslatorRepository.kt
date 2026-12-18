@@ -9,6 +9,8 @@ import com.example.model.TextFontStyle
 import com.example.model.TranslatedTextBlock
 import com.example.model.TranslationTone
 import com.example.model.VoiceSpeechResult
+import com.example.pdf.ExtractedPdfTextBlock
+import com.example.pdf.PdfEngine
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
@@ -28,24 +30,22 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import org.json.JSONArray
 import org.json.JSONObject
-import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.ConnectException
 import java.net.NoRouteToHostException
 import java.net.SocketException
 import java.net.UnknownHostException
 import java.util.Locale
-import kotlin.math.max
-import kotlin.math.roundToInt
 
 private const val TAG = "GeminiPdfTranslator"
 private const val PRIMARY_MODEL_NAME = "gemini-4-hydrogen"
 private const val FALLBACK_MODEL_NAME = "gemini-3.5-flash-lite"
 private const val PRIMARY_TIMEOUT_MS = 20_000L
 private const val FALLBACK_TIMEOUT_MS = 30_000L
-private const val VISION_MAX_LONG_EDGE_PX = 1152
-private const val VISION_JPEG_QUALITY = 82
+private const val VISION_MAX_LONG_EDGE_PX = 1280
+private const val VISION_JPEG_QUALITY = 78
 
 private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
 private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
@@ -112,10 +112,38 @@ class GeminiPdfTranslatorRepository {
         )
     }
 
+    private val pageTextBlocksSchema by lazy {
+        Schema.obj(
+            properties = mapOf(
+                "translations" to Schema.array(
+                    items = Schema.obj(
+                        properties = mapOf(
+                            "id" to Schema.integer("Exact block id from input"),
+                            "translatedText" to Schema.string("Translated text strictly in target language")
+                        )
+                    )
+                ),
+                "preservedNouns" to Schema.array(
+                    items = Schema.string(),
+                    description = "Proper nouns, brands, codes, and glossary terms kept intact"
+                )
+            ),
+            optionalProperties = listOf("preservedNouns")
+        )
+    }
+
     private fun pageConfig(level: ThinkingLevel) = generationConfig {
         temperature = 0.1f
         responseMimeType = "application/json"
         responseSchema = pageTranslationSchema
+        maxOutputTokens = 8192
+        thinkingConfig = thinkingConfig { thinkingLevel = level }
+    }
+
+    private fun textBlocksConfig(level: ThinkingLevel) = generationConfig {
+        temperature = 0.1f
+        responseMimeType = "application/json"
+        responseSchema = pageTextBlocksSchema
         maxOutputTokens = 8192
         thinkingConfig = thinkingConfig { thinkingLevel = level }
     }
@@ -150,6 +178,20 @@ class GeminiPdfTranslatorRepository {
         Firebase.ai.generativeModel(
             modelName = FALLBACK_MODEL_NAME,
             generationConfig = pageConfig(ThinkingLevel.MINIMAL)
+        )
+    }
+
+    private val primaryTextBlocksModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = PRIMARY_MODEL_NAME,
+            generationConfig = textBlocksConfig(ThinkingLevel.LOW)
+        )
+    }
+
+    private val fallbackTextBlocksModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = FALLBACK_MODEL_NAME,
+            generationConfig = textBlocksConfig(ThinkingLevel.MINIMAL)
         )
     }
 
@@ -245,7 +287,7 @@ class GeminiPdfTranslatorRepository {
         model: GenerativeModel,
         prompt: Content,
         onTokensUsed: (Int) -> Unit = {}
-    ): String {
+    ): String = withContext(Dispatchers.IO) {
         val buffer = StringBuilder()
         var reportedTokens = 0
         model.generateContentStream(prompt).collect { chunk ->
@@ -265,7 +307,7 @@ class GeminiPdfTranslatorRepository {
             ((output.length / 4) + 320).coerceAtLeast(120)
         }
         onTokensUsed(estimatedTokens)
-        return output
+        output
     }
 
     suspend fun verifyAccountIntegration(): Result<String> {
@@ -285,6 +327,134 @@ class GeminiPdfTranslatorRepository {
         }
     }
 
+    /**
+     * Ultra-lightweight text-only page translation path for PDFs with selectable text.
+     * Sends only the extracted block strings (typically 1-5 KB) on [Dispatchers.IO] instead of
+     * uploading a full-page image, drastically cutting payload size and inference latency while
+     * preserving exact PDF coordinates and font metadata.
+     */
+    suspend fun translateExtractedTextPage(
+        pageIndex: Int,
+        extractedBlocks: List<ExtractedPdfTextBlock>,
+        sourceLang: String,
+        targetLang: String,
+        customGlossary: String,
+        tone: TranslationTone = TranslationTone.TECHNICAL,
+        preserveNouns: Boolean = true,
+        onTokensUsed: (Int) -> Unit = {}
+    ): PageTranslationResult = withContext(Dispatchers.IO) {
+        currentCoroutineContext().ensureActive()
+        if (extractedBlocks.isEmpty()) {
+            return@withContext PageTranslationResult(
+                pageIndex = pageIndex,
+                blocks = emptyList(),
+                preservedNouns = emptyList(),
+                payloadBytes = 0,
+                usedTextExtraction = true
+            )
+        }
+
+        val inputArray = JSONArray()
+        extractedBlocks.forEachIndexed { idx, block ->
+            inputArray.put(
+                JSONObject()
+                    .put("id", idx)
+                    .put("text", block.text)
+            )
+        }
+
+        val sourceInstruction = if (sourceLang.equals("Auto-Detect", ignoreCase = true) || sourceLang.isBlank()) {
+            "Auto-detect the source language."
+        } else {
+            "Source language: $sourceLang."
+        }
+        val glossaryInstruction = if (customGlossary.isNotBlank()) {
+            "GLOSSARY / PROTECTED TERMS (keep exact or follow mapping): $customGlossary"
+        } else {
+            "Preserve proper nouns, organization names, product codes, model numbers, and technical identifiers exactly."
+        }
+
+        val promptText = """
+            You are a high-precision technical document translator.
+            $sourceInstruction
+            Translate each text item in the JSON array strictly into $targetLang.
+            ${tone.promptDirective}
+            RULES:
+            1. Return one object per input id with exact matching integer "id" and concise "translatedText" in $targetLang so it fits the original layout.
+            2. Keep numbers, codes, URLs, and pure symbols unchanged (or omit unchanged items).
+            ${if (preserveNouns) "3. Keep proper nouns, organization names, personal names, locations, product codes, and technical identifiers intact and list them in preservedNouns." else ""}
+            4. $glossaryInstruction
+            INPUT_BLOCKS:
+            $inputArray
+        """.trimIndent()
+
+        val payloadBytes = promptText.toByteArray(Charsets.UTF_8).size
+        Log.d(TAG, "Page ${pageIndex + 1} selectable-text payload: ${payloadBytes}B (${extractedBlocks.size} blocks)")
+
+        val promptContent = content { text(promptText) }
+        val jsonText = runWithFallback(primaryTextBlocksModel, fallbackTextBlocksModel) { model ->
+            streamText(model, promptContent, onTokensUsed)
+        }
+
+        if (jsonText.isBlank()) {
+            throw IllegalStateException("Layanan terjemahan mengembalikan respons kosong untuk halaman ${pageIndex + 1}.")
+        }
+
+        val root = JSONObject(jsonText)
+        val translationsJson = root.optJSONArray("translations")
+        val translatedById = HashMap<Int, String>(extractedBlocks.size)
+        if (translationsJson != null) {
+            for (i in 0 until translationsJson.length()) {
+                val obj = translationsJson.optJSONObject(i) ?: continue
+                val id = obj.optInt("id", -1)
+                val trans = obj.optString("translatedText").trim()
+                if (id in extractedBlocks.indices && trans.isNotEmpty()) {
+                    translatedById[id] = trans
+                }
+            }
+        }
+
+        val mergedBlocks = extractedBlocks.mapIndexedNotNull { idx, srcBlock ->
+            val translated = translatedById[idx] ?: return@mapIndexedNotNull null
+            TranslatedTextBlock(
+                originalText = srcBlock.text,
+                translatedText = translated,
+                yMin = srcBlock.yMin,
+                xMin = srcBlock.xMin,
+                yMax = srcBlock.yMax,
+                xMax = srcBlock.xMax,
+                fontStyle = srcBlock.fontStyle,
+                isBold = srcBlock.isBold,
+                isItalic = srcBlock.isItalic,
+                alignment = srcBlock.alignment
+            )
+        }
+
+        val nounsJson = root.optJSONArray("preservedNouns")
+        val nouns = mutableListOf<String>()
+        if (nounsJson != null) {
+            for (i in 0 until nounsJson.length()) {
+                val item = nounsJson.optString(i).trim()
+                if (item.isNotEmpty()) {
+                    nouns += item
+                }
+            }
+        }
+
+        PageTranslationResult(
+            pageIndex = pageIndex,
+            blocks = mergedBlocks,
+            preservedNouns = nouns.distinct(),
+            payloadBytes = payloadBytes,
+            usedTextExtraction = true
+        )
+    }
+
+    /**
+     * Scanned/image PDF translation path running strictly on [Dispatchers.IO].
+     * Scales bitmap to max 1280px and compresses to JPEG (quality 78, stepping down to 75 if needed)
+     * before uploading to keep payload size and inference time minimal.
+     */
     suspend fun translatePage(
         pageIndex: Int,
         pageBitmap: Bitmap,
@@ -296,7 +466,7 @@ class GeminiPdfTranslatorRepository {
         preserveLayout: Boolean = true,
         preserveTypography: Boolean = true,
         onTokensUsed: (Int) -> Unit = {}
-    ): PageTranslationResult {
+    ): PageTranslationResult = withContext(Dispatchers.IO) {
         currentCoroutineContext().ensureActive()
 
         val sourceInstruction = if (sourceLang.equals("Auto-Detect", ignoreCase = true) || sourceLang.isBlank()) {
@@ -337,7 +507,13 @@ class GeminiPdfTranslatorRepository {
             Return raw JSON matching the schema. If the page has no translatable text, return {"blocks": [], "preservedNouns": []}.
         """.trimIndent()
 
-        val jpegPayload = encodeBitmapForVision(pageBitmap)
+        val jpegPayload = PdfEngine.compressBitmapToJpeg(
+            source = pageBitmap,
+            maxDimensionPx = VISION_MAX_LONG_EDGE_PX,
+            quality = VISION_JPEG_QUALITY
+        )
+        Log.d(TAG, "Page ${pageIndex + 1} compressed JPEG payload: ${jpegPayload.size}B (max ${VISION_MAX_LONG_EDGE_PX}px, q=$VISION_JPEG_QUALITY)")
+
         val promptContent = content {
             inlineData(jpegPayload, "image/jpeg")
             text(promptText)
@@ -348,7 +524,7 @@ class GeminiPdfTranslatorRepository {
         }
 
         if (jsonText.isBlank()) {
-            throw IllegalStateException("Gemini AI mengembalikan respons kosong untuk halaman ${pageIndex + 1}.")
+            throw IllegalStateException("Layanan terjemahan mengembalikan respons kosong untuk halaman ${pageIndex + 1}.")
         }
 
         val root = JSONObject(jsonText)
@@ -379,7 +555,7 @@ class GeminiPdfTranslatorRepository {
                 }
 
                 parsedBlocks += TranslatedTextBlock(
-                    originalText = orig.ifBlank { trans },
+                    originalText = orig,
                     translatedText = trans.ifBlank { orig },
                     yMin = yMin,
                     xMin = xMin,
@@ -404,42 +580,13 @@ class GeminiPdfTranslatorRepository {
             }
         }
 
-        return PageTranslationResult(
+        PageTranslationResult(
             pageIndex = pageIndex,
             blocks = parsedBlocks,
-            preservedNouns = nouns.distinct()
+            preservedNouns = nouns.distinct(),
+            payloadBytes = jpegPayload.size,
+            usedTextExtraction = false
         )
-    }
-
-    /**
-     * Scales a page bitmap down to at most [VISION_MAX_LONG_EDGE_PX] on its longest edge and
-     * JPEG-encodes it on a background thread, cutting upload size by ~70% and slashing Gemini
-     * vision prefill latency while keeping small technical text sharp and readable.
-     */
-    private suspend fun encodeBitmapForVision(source: Bitmap): ByteArray = withContext(Dispatchers.Default) {
-        val srcW = source.width.coerceAtLeast(1)
-        val srcH = source.height.coerceAtLeast(1)
-        val longest = max(srcW, srcH)
-        var scaled: Bitmap? = null
-        try {
-            val bitmapToCompress = if (longest > VISION_MAX_LONG_EDGE_PX) {
-                val ratio = VISION_MAX_LONG_EDGE_PX.toFloat() / longest.toFloat()
-                val dstW = (srcW * ratio).roundToInt().coerceAtLeast(1)
-                val dstH = (srcH * ratio).roundToInt().coerceAtLeast(1)
-                Bitmap.createScaledBitmap(source, dstW, dstH, true).also { scaled = it }
-            } else {
-                source
-            }
-            val out = ByteArrayOutputStream(96 * 1024)
-            bitmapToCompress.compress(Bitmap.CompressFormat.JPEG, VISION_JPEG_QUALITY, out)
-            out.toByteArray()
-        } finally {
-            scaled?.let { bmp ->
-                if (bmp !== source && !bmp.isRecycled) {
-                    bmp.recycle()
-                }
-            }
-        }
     }
 
     suspend fun processSpeechAudio(
@@ -487,7 +634,7 @@ class GeminiPdfTranslatorRepository {
             streamText(model, prompt, onTokensUsed)
         }
         if (jsonText.isBlank()) {
-            throw IllegalStateException("Suara tidak terdeteksi atau respons kosong dari Gemini AI.")
+            throw IllegalStateException("Suara tidak terdeteksi atau respons kosong.")
         }
 
         val root = JSONObject(jsonText)
@@ -546,7 +693,7 @@ class GeminiPdfTranslatorRepository {
             streamText(model, prompt, onTokensUsed)
         }
         if (translated.isBlank()) {
-            throw IllegalStateException("Gemini AI mengembalikan respons kosong.")
+            throw IllegalStateException("Layanan terjemahan mengembalikan respons kosong.")
         }
         return translated
     }

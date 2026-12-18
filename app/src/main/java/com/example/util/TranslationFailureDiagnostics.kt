@@ -24,7 +24,7 @@ enum class TranslationFailureCategory(
     ),
     QUOTA_EXHAUSTED(
         errorCode = "ERR-AI-QUOTA",
-        defaultTitle = "Kuota Token Gemini AI Habis"
+        defaultTitle = "Kuota Terjemahan Harian Habis"
     ),
     TIMEOUT(
         errorCode = "ERR-TIMEOUT",
@@ -140,8 +140,8 @@ object TranslationFailureDiagnostics {
                 lower.contains("kuota token ai") ||
                 lower.contains("kuota gemini") -> Quad(
                 TranslationFailureCategory.QUOTA_EXHAUSTED,
-                "Kuota Token Gemini AI Habis",
-                "Batas kuota harian Gemini AI ${pagePrefix}telah tercapai dan mesin cadangan tidak dapat menyelesaikan permintaan.",
+                "Kuota Terjemahan Harian Habis",
+                "Batas kuota harian layanan terjemahan ${pagePrefix}telah tercapai dan mesin cadangan tidak dapat menyelesaikan permintaan.",
                 "Kuota diperbarui otomatis pukul 00:00, atau ganti akun Google Mail di menu Profil untuk kuota terpisah."
             )
 
@@ -163,7 +163,7 @@ object TranslationFailureDiagnostics {
                 TranslationFailureCategory.UNSUPPORTED_LANGUAGE,
                 "Pasangan Bahasa Belum Didukung",
                 "Bahasa sumber atau bahasa tujuan yang dipilih belum didukung pada mode penerjemahan saat ini.",
-                "Pilih pasangan bahasa lain atau hubungkan ke internet agar Gemini AI dapat memproses aksara tersebut."
+                "Pilih pasangan bahasa lain atau hubungkan ke internet agar layanan terjemahan dapat memproses aksara tersebut."
             )
 
             isEmptyOrUnreadableError(lower) -> Quad(
@@ -182,8 +182,8 @@ object TranslationFailureDiagnostics {
 
             isServiceUnavailableError(lower) -> Quad(
                 TranslationFailureCategory.AI_SERVICE_UNAVAILABLE,
-                "Layanan Gemini AI Sedang Sibuk",
-                "Server Gemini AI mengalami lonjakan trafik atau gangguan sementara saat memproses ${pagePrefix.ifBlank { "permintaan Anda" }.trim()}.",
+                "Layanan Terjemahan Sedang Sibuk",
+                "Server terjemahan mengalami lonjakan trafik atau gangguan sementara saat memproses ${pagePrefix.ifBlank { "permintaan Anda" }.trim()}.",
                 "Tunggu beberapa detik lalu ketuk 'Coba Lagi'."
             )
 

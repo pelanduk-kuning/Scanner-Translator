@@ -84,7 +84,13 @@ fun ScanCropOverlay(
     var bottomFrac by remember(bitmap) { mutableFloatStateOf(0.94f) }
     var activeHandle by remember { mutableStateOf(CropHandle.NONE) }
 
-    val imageBitmap = remember(bitmap) { bitmap.asImageBitmap() }
+    val imageBitmap = remember(bitmap) {
+        bitmap.takeIf { !it.isRecycled }?.asImageBitmap()
+    }
+    if (imageBitmap == null) {
+        androidx.compose.runtime.LaunchedEffect(bitmap) { onCancel() }
+        return
+    }
     val minSpan = 0.16f
 
     Column(

@@ -241,11 +241,6 @@ fun UploadPdfCard(
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface
                         )
-                        Text(
-                            text = "Format PDF hingga 225 MB",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
                     }
                 }
 
@@ -529,7 +524,7 @@ fun LanguageGlossaryCard(
                     )
 
                     Text(
-                        text = "Gemini AI otomatis mempertahankan nama orang, tempat, merek, dan kode teknis dalam bahasa aslinya.",
+                        text = "Nama orang, tempat, merek, dan kode teknis otomatis dipertahankan dalam bahasa aslinya.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
